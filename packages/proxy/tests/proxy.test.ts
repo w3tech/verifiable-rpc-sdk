@@ -78,6 +78,7 @@ describe("proxy pipeline", () => {
     // client-side over the relayed headers + body.
     expect(res.headers["vrpc-pubkey"]).toBe(TEST_PUBKEY_HEX);
     expect(res.headers["vrpc-nodeid"]).toBe("node-test");
+    expect(res.headers["vrpc-signature-mldsa65"]).toMatch(/^[A-Za-z0-9+/]{4412}$/);
     const sigHeader = res.headers["vrpc-signature"] as string;
     const tsHeader = res.headers["vrpc-timestamp"] as string;
     expect(sigHeader).toMatch(/^0x[0-9a-f]{128}$/);
@@ -160,6 +161,19 @@ describe("proxy pipeline", () => {
     const { url } = await startProxy({ tamper: "drop-timestamp-header" });
     const res = await post(url, RPC_REQUEST);
     expect(errorOf(res)).toMatchObject({ status: 502, kind: "MissingHeader" });
+  });
+
+  test("droppedMldsaHeaderFailsClosedAndNamesTheOptOut", async () => {
+    const { url } = await startProxy({ tamper: "drop-mldsa-header" });
+    const res = await post(url, RPC_REQUEST);
+    expect(errorOf(res)).toMatchObject({ status: 502, kind: "PostQuantumSignatureFailed" });
+    expect(errorOf(res).message).toContain("--no-post-quantum");
+  });
+
+  test("postQuantumOffRelaysAnEd25519OnlySidecar", async () => {
+    const { url } = await startProxy({ tamper: "drop-mldsa-header" }, { postQuantum: false });
+    const res = await post(url, RPC_REQUEST);
+    expect(res.status).toBe(200);
   });
 
   test("staleTimestampFailsClosedWithStaleTimestamp", async () => {

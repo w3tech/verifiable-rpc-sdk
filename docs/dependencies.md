@@ -3,7 +3,7 @@
 ## Policy
 
 The SDK does not implement cryptographic primitives or the Binary HTTP codec itself.
-HPKE, X25519, HKDF, AES-GCM, Ed25519 point handling and Binary HTTP come from the
+HPKE, X25519, HKDF, AES-GCM, Ed25519 point handling, ML-DSA-65 and Binary HTTP come from the
 libraries below. The SDK only composes them into the Oblivious HTTP message format
 (RFC 9458, sections 4.3 and 4.4): a fixed header, the HPKE `info` string, the
 response salt and the response key labels.
@@ -15,7 +15,7 @@ advisories. Every version is pinned exactly. An upgrade is a new review.
 ## How the libraries reach your project
 
 `@w3tech.io/vrpc-core` bundles the code of `@hpke/core`, `@hpke/dhkem-x25519`,
-`@hpke/common`, `@noble/curves`, `bhttp-ts` and `quicvarint` into its published
+`@hpke/common`, `@noble/curves`, `@noble/post-quantum`, `bhttp-ts` and `quicvarint` into its published
 `dist` at build time, from the exact reviewed versions: the direct libraries are
 pinned in core's `package.json`, and `@hpke/common` and `quicvarint` by `overrides`
 in `pnpm-workspace.yaml`, so a lockfile update cannot change any of them. Your
@@ -29,6 +29,8 @@ shared with other users of the noble libraries.
 ## Reviewed versions
 
 Reviewed 2026-10-15. Downloads are for the week 2026-10-06 to 2026-10-12.
+`@noble/post-quantum` was reviewed 2026-12-08; its downloads are for the week 2026-11-30 to
+2026-12-06.
 
 | Package | Version | License | Maintainers | Latest release | Weekly downloads | Dependencies | Provenance | Known advisories |
 |---|---|---|---|---|---|---|---|---|
@@ -36,6 +38,7 @@ Reviewed 2026-10-15. Downloads are for the week 2026-10-06 to 2026-10-12.
 | `@hpke/dhkem-x25519` | 1.8.0 | MIT | 1 (Ajitomi Daisuke) | 2026-03-08 | 361,813 | `@hpke/common` | npm signature + SLSA v1 | none |
 | `@hpke/common` | 1.10.1 | MIT | 1 (Ajitomi Daisuke) | 2026-03-12 | 875,802 | none | npm signature + SLSA v1 | none |
 | `@noble/curves` | 2.4.0 | MIT | 1 (Paul Miller); audited (Trail of Bits 2023, Kudelski 2023, Cure53 2024) | 2026-08-27 | 33,397,215 | `@noble/hashes` (exact) | npm signature + SLSA v1, trusted publisher with maintainer approval | none |
+| `@noble/post-quantum` | 0.7.1 | MIT | 1 (Paul Miller); not independently audited, self-audited at 0.6.1 (2026-04) | 2026-08-27 | 2,285,321 | `@noble/curves`, `@noble/hashes`, `@noble/ciphers` (all 2.4.0, exact) | npm signature + SLSA v1 | none |
 | `@noble/hashes` | 2.4.0 | MIT | 1 (Paul Miller) | 2026-08-27 | 97,075,664 | none | npm signature + SLSA v1, trusted publisher with maintainer approval | none |
 | `bhttp-ts` | 0.6.1 | MIT | 1 (Thibault Meunier) | 2026-09-30 | 3,954 | `quicvarint` | npm signature + SLSA v1 (GitHub Actions) | none |
 | `quicvarint` | 0.2.1 | MIT | 1 (Thibault Meunier) | 2026-08-19 | 6,647 | none | npm signature + SLSA v1 (GitHub Actions) | none |
@@ -54,6 +57,10 @@ Why these libraries:
   adds its own checks on top (framing, informational responses, request paths).
 - `@noble/hashes` provides HKDF-Extract for the Oblivious HTTP response key, whose
   64-byte salt the HPKE library's own KDF does not accept.
+- `@noble/post-quantum` verifies the ML-DSA-65 (FIPS 204) response signature in
+  post-quantum mode. Only its `ml-dsa.js` module is bundled; that module imports
+  `@noble/curves` (bundled) and `@noble/hashes` (a regular dependency), never
+  `@noble/ciphers`, so `@noble/ciphers` is neither bundled nor installed in your project.
 
 Development-only packages used to run the tests in a headless browser
 (`@vitest/browser-playwright`, `playwright`) are not part of any published package.
@@ -83,6 +90,9 @@ than a day old at review time. `@vitest/coverage-v8` must equal the repository's
 
 - Single maintainer: every library in the reviewed-versions table has one maintainer. Mitigated by exact
   pins, provenance checks on every upgrade and the known-answer tests in this repo.
+- `@noble/post-quantum` has no independent audit. Mitigated by the cross-implementation
+  vector in `packages/test-support/vectors/sidecar-post-quantum.json`: a signature made by the
+  sidecar with the Rust `ml-dsa` crate 0.1.2, which the unit and browser tests verify.
 - Bundled code is invisible to your audit tools: `npm audit` in your project does not
   see the bundled libraries. We watch their advisories in this repository and ship a
   new SDK release when one applies.
@@ -91,6 +101,6 @@ than a day old at review time. `@vitest/coverage-v8` must equal the repository's
   manager resolves within those ranges. `@w3tech.io/vrpc-proxy` depends on
   `undici` (`^8.12.1`), resolved the same way. `@w3tech.io/dstack-verify` depends on
   `@noble/hashes` at an exact version.
-- Duplicate copies: if your application also installs `@hpke/*`, `@noble/curves` or
-  `bhttp-ts`, it carries its own copy next to the bundled one. The SDK exposes none
+- Duplicate copies: if your application also installs `@hpke/*`, `@noble/curves`,
+  `@noble/post-quantum` or `bhttp-ts`, it carries its own copy next to the bundled one. The SDK exposes none
   of their types or objects, so the two copies never interact.

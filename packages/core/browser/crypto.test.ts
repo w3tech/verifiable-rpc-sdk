@@ -6,9 +6,10 @@ import cfrg from "@w3tech.io/vrpc-test-support/vectors/hpke-cfrg-mode0-x25519-sh
 import rfc9292 from "@w3tech.io/vrpc-test-support/vectors/rfc9292-section5.json";
 import appendixA from "@w3tech.io/vrpc-test-support/vectors/rfc9458-appendix-a.json";
 import sidecar from "@w3tech.io/vrpc-test-support/vectors/sidecar-confidential.json";
+import pq from "@w3tech.io/vrpc-test-support/vectors/sidecar-post-quantum.json";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { decodeInnerResponse, encodeInnerRequest } from "../src/bhttp";
-import { MalformedConfidentialResponse } from "../src/errors";
+import { MalformedConfidentialResponse, PostQuantumSignatureFailed } from "../src/errors";
 import { nodeKeyFromEd25519 } from "../src/node-session";
 import {
   createSuite,
@@ -19,6 +20,12 @@ import {
   sealRequest,
   selectKem,
 } from "../src/ohttp";
+import {
+  readPostQuantumSignature,
+  reportDataV2Binding,
+  verifyPostQuantumSignature,
+} from "../src/post-quantum";
+import { verifySignedResponse } from "../src/verify";
 
 const REQUEST_BODY = '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}';
 const RESPONSE_BODY = '{"jsonrpc":"2.0","id":1,"result":"0x10"}';
@@ -188,5 +195,47 @@ describe("in a browser with WebCrypto X25519", () => {
     const native = await runCfrgSender(createSuite("native"));
     expect(js.enc).toBe(cfrg.enc);
     expect(native).toEqual(js);
+  });
+});
+
+describe("the sidecar's post-quantum vector in a browser", () => {
+  const headers = {
+    "vRPC-Signature": pq.ed25519Signature,
+    "vRPC-Timestamp": String(pq.timestampMs),
+    "vRPC-Pubkey": pq.ed25519Pubkey,
+    "vRPC-Signature-MLDSA65": pq.mldsaSignatureB64,
+  };
+  const mldsaPubkey = hexToBytes(pq.mldsaPubkey.slice(2));
+
+  async function check(response: string): Promise<void> {
+    const { pair, preImage } = await verifySignedResponse(
+      utf8.encode(pq.requestBody),
+      utf8.encode(response),
+      headers,
+      { chainId: pq.chainId, nowMs: BigInt(pq.timestampMs) },
+    );
+    const signature = readPostQuantumSignature(headers, pair.verification.pubkeyHex);
+    verifyPostQuantumSignature(signature, preImage, mldsaPubkey, pq.ed25519Pubkey, undefined);
+  }
+
+  test("the hybrid signature verifies and the version 2 binding matches", async () => {
+    await check(pq.responseBody);
+    const binding = reportDataV2Binding(pq.ed25519Pubkey, mldsaPubkey);
+    expect(`${binding.slice(2)}${pq.nonce}`).toBe(pq.reportDataV2);
+  });
+
+  test("the ML-DSA-65 signature does not verify against another pre-image", async () => {
+    const { preImage } = await verifySignedResponse(
+      utf8.encode(pq.requestBody),
+      utf8.encode(pq.responseBody),
+      headers,
+      { chainId: pq.chainId, nowMs: BigInt(pq.timestampMs) },
+    );
+    const other = preImage.slice();
+    other[0] = (other[0] ?? 0) ^ 1;
+    const signature = readPostQuantumSignature(headers, pq.ed25519Pubkey);
+    expect(() =>
+      verifyPostQuantumSignature(signature, other, mldsaPubkey, pq.ed25519Pubkey, undefined),
+    ).toThrow(PostQuantumSignatureFailed);
   });
 });

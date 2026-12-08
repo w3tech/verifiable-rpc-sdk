@@ -37,7 +37,7 @@ export class AttestationFailed extends VerificationError {
 }
 
 // @public (undocumented)
-export type AttestationFailedReason = "malformed" | "pubkey-mismatch" | "check";
+export type AttestationFailedReason = "malformed" | "pubkey-mismatch" | "check" | "report-data-version";
 
 // @public
 export class AttestationUnavailable extends UnavailableError {
@@ -84,6 +84,7 @@ export interface CheckedOptions<T extends OptionsInput = OptionsInput> {
     chainId: T["chainId"] extends string | number | bigint ? string : string | undefined;
     // (undocumented)
     confidential: boolean;
+    postQuantum: boolean;
     // (undocumented)
     pubkeyCacheTtlMs: number;
     // (undocumented)
@@ -107,6 +108,7 @@ export interface ConfidentialClientOptions {
     headers?: Record<string, string> | undefined;
     // (undocumented)
     logger?: Logger | undefined;
+    postQuantum?: boolean | undefined;
     pubkeyCacheTtlMs?: number | undefined;
     replayWindowMs?: number | undefined;
     // Warning: (ae-forgotten-export) The symbol "ConfidentialTransport" needs to be exported by the entry point index.d.ts
@@ -343,7 +345,7 @@ export type OpenSessionOptions<R extends OuterResponse> = Omit<TrustedVerifierOp
 };
 
 // @public (undocumented)
-export type OptionName = "url" | "chainId" | "headers" | "replayWindowMs" | "pubkeyCacheTtlMs" | "confidential";
+export type OptionName = "url" | "chainId" | "headers" | "replayWindowMs" | "pubkeyCacheTtlMs" | "confidential" | "postQuantum";
 
 // @public (undocumented)
 export interface OptionsInput {
@@ -353,6 +355,8 @@ export interface OptionsInput {
     confidential?: boolean | undefined;
     // (undocumented)
     headers?: Record<string, string> | undefined;
+    // (undocumented)
+    postQuantum?: boolean | undefined;
     // (undocumented)
     pubkeyCacheTtlMs?: number | undefined;
     // (undocumented)
@@ -373,6 +377,22 @@ export interface OuterResponse {
 
 // @public
 export function parseChainId(rawResponseBytes: Uint8Array): string;
+
+// @public
+export class PostQuantumSignatureFailed extends VerificationError {
+    constructor(reason: PostQuantumSignatureFailedReason, detail: string, pubkeyHex: string);
+    // (undocumented)
+    readonly detail: string;
+    // (undocumented)
+    readonly kind: "PostQuantumSignatureFailed";
+    // (undocumented)
+    readonly pubkeyHex: string;
+    // (undocumented)
+    readonly reason: PostQuantumSignatureFailedReason;
+}
+
+// @public (undocumented)
+export type PostQuantumSignatureFailedReason = "missing" | "malformed" | "invalid";
 
 // @public
 export class RequestRejected extends UnavailableError {
@@ -443,6 +463,7 @@ export interface TrustedVerifierOptions {
     hardwareVerifier?: HardwareVerifier | undefined;
     headers?: Record<string, string> | undefined;
     logger?: Logger | undefined;
+    postQuantum?: boolean | undefined;
     pubkeyCacheMax?: number | undefined;
     pubkeyCacheTtlMs?: number | undefined;
     replayWindowMs?: number | undefined;
@@ -480,7 +501,7 @@ export abstract class VerificationError extends VrpcError {
 }
 
 // @public (undocumented)
-export type VerificationErrorKind = "MissingHeader" | "MalformedHeader" | "InvalidChainId" | "BadSignature" | "StaleTimestamp" | "InvalidNonce" | "AttestationFailed" | "ConfidentialSignerMismatch" | "ConfidentialDecryptFailed" | "MalformedConfidentialResponse";
+export type VerificationErrorKind = "MissingHeader" | "MalformedHeader" | "InvalidChainId" | "BadSignature" | "StaleTimestamp" | "InvalidNonce" | "AttestationFailed" | "ConfidentialSignerMismatch" | "ConfidentialDecryptFailed" | "MalformedConfidentialResponse" | "PostQuantumSignatureFailed";
 
 // @public (undocumented)
 export interface VerifiedPair {

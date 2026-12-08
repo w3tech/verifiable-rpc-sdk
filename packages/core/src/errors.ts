@@ -23,7 +23,8 @@ export type VerificationErrorKind =
   | "AttestationFailed"
   | "ConfidentialSignerMismatch"
   | "ConfidentialDecryptFailed"
-  | "MalformedConfidentialResponse";
+  | "MalformedConfidentialResponse"
+  | "PostQuantumSignatureFailed";
 
 /** Root of every error class in vrpc-core. */
 export abstract class VrpcError extends Error {
@@ -175,11 +176,17 @@ export class InvalidNonce extends VerificationError {
   }
 }
 
-export type AttestationFailedReason = "malformed" | "pubkey-mismatch" | "check";
+export type AttestationFailedReason =
+  | "malformed"
+  | "pubkey-mismatch"
+  | "check"
+  | "report-data-version";
 
 /**
  * The attestation evidence was fetched and does not prove the node; fail closed.
  * `chkId` names the failed `CHK-*` item and is set only for `reason "check"`.
+ * `"report-data-version"`: with `postQuantum` on, the answer is not the version 2 attestation that
+ * binds the ML-DSA-65 key (an older sidecar or gateway).
  */
 export class AttestationFailed extends VerificationError {
   readonly kind = "AttestationFailed" as const;
@@ -209,6 +216,26 @@ export class ConfidentialSignerMismatch extends VerificationError {
   }
 }
 
+export type PostQuantumSignatureFailedReason = "missing" | "malformed" | "invalid";
+
+/**
+ * With `postQuantum` on (the default), the response's `vRPC-Signature-MLDSA65` ML-DSA-65 signature
+ * is `"missing"`, `"malformed"` (not standard base64 of 3309 bytes) or `"invalid"` (does not verify
+ * against the ML-DSA-65 key the node's attestation binds). Its Ed25519 signature was valid;
+ * `pubkeyHex` is that Ed25519 key, `0x` + 64 lowercase hex chars.
+ */
+export class PostQuantumSignatureFailed extends VerificationError {
+  readonly kind = "PostQuantumSignatureFailed" as const;
+
+  constructor(
+    public readonly reason: PostQuantumSignatureFailedReason,
+    public readonly detail: string,
+    public readonly pubkeyHex: string,
+  ) {
+    super(`ML-DSA-65 signature check failed [${reason}]: ${detail}`);
+  }
+}
+
 export type InvalidInnerRequestReason =
   | "method"
   | "path"
@@ -231,7 +258,8 @@ export type OptionName =
   | "headers"
   | "replayWindowMs"
   | "pubkeyCacheTtlMs"
-  | "confidential";
+  | "confidential"
+  | "postQuantum";
 
 /** An option failed its check, so nothing was sent; the message never carries the value. */
 export class InvalidOption extends VrpcError {

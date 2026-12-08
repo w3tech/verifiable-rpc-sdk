@@ -28,6 +28,7 @@ export interface VrpcHttpOptions {
     hardwareVerifier?: HardwareVerifier;
     headers?: Record<string, string>;
     logger?: Logger;
+    postQuantum?: boolean;
     pubkeyCacheTtlMs?: number;
     replayWindowMs?: number;
     timeout?: number;

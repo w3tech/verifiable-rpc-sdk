@@ -21,15 +21,18 @@ import {
   type AttestationStub,
   attestationStub,
   CHAIN_ID,
+  createTestNode,
   jsonResult,
   mockHardwareVerifier,
+  rejectionOf,
   SINGLE_RESULT_BALANCE_HEX,
   signedAnswer,
   WIDE_WINDOW,
 } from "@w3tech.io/vrpc-test-support";
-import { vrpcHttp } from "@w3tech.io/vrpc-viem";
+import { serveTestNode } from "@w3tech.io/vrpc-test-support/server";
+import { AttestationFailed, PostQuantumSignatureFailed, vrpcHttp } from "@w3tech.io/vrpc-viem";
 import { createPublicClient, defineChain } from "viem";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 
 // Path-ful URL (vRPC route): used verbatim as the rpc route; the attestation
 // leg is `${URL}/attestation`.
@@ -56,17 +59,17 @@ interface SeamFetch {
  * and attaches the `vRPC-*` headers (optionally omitting `vRPC-NodeId` to drive
  * the no-node_id path).
  */
-function seamFetch(opts: { withNodeId?: boolean } = {}): SeamFetch {
+function seamFetch(opts: { withNodeId?: boolean; legacy?: boolean } = {}): SeamFetch {
   const withNodeId = opts.withNodeId ?? true;
   const attestation = attestationStub();
+  attestation.legacy = opts.legacy === true;
   const fetchFn = async (url: string, init: RequestInit): Promise<Response> => {
     if (url.includes("/attestation")) return attestation.fetch(url);
     // RPC POST leg: sign over the EXACT bytes the transport POSTed.
-    const answer = signedAnswer(
-      init.body as Uint8Array,
-      jsonResult(SINGLE_RESULT_BALANCE_HEX),
-      withNodeId ? { nodeId: NODE_ID } : {},
-    );
+    const answer = signedAnswer(init.body as Uint8Array, jsonResult(SINGLE_RESULT_BALANCE_HEX), {
+      ...(withNodeId ? { nodeId: NODE_ID } : {}),
+      postQuantum: opts.legacy !== true,
+    });
     return new Response(answer.body, { status: answer.status, headers: answer.headers });
   };
   return { fetchFn, attestation };
@@ -126,5 +129,54 @@ describe("vrpcHttp always-on attestation (viem half)", () => {
     expect(seam.attestation.urls.length).toBe(1);
     expect(seam.attestation.urls.at(-1)).toContain(`${URL}/attestation`);
     expect(seam.attestation.urls.at(-1)).toContain(`node_id=${NODE_ID}`);
+  });
+});
+
+describe("vrpcHttp post-quantum", () => {
+  const read = (seam: SeamFetch, postQuantum?: boolean) =>
+    vrpcHttp(URL, {
+      fetchFn: seam.fetchFn,
+      replayWindowMs: WIDE_WINDOW,
+      hardwareVerifier: mockHardwareVerifier(),
+      ...(postQuantum === undefined ? {} : { postQuantum }),
+    })({ chain: TEST_CHAIN } as never).config.request({
+      method: "eth_getBalance",
+      params: [ADDR, "latest"],
+    });
+
+  test("on by default: attests with v=2 and verifies the ML-DSA-65 signature", async () => {
+    const seam = seamFetch();
+    await expect(read(seam)).resolves.toBe(SINGLE_RESULT_BALANCE_HEX);
+    expect(new globalThis.URL(seam.attestation.urls[0] ?? "").searchParams.get("v")).toBe("2");
+  });
+
+  test("a sidecar without ML-DSA-65 support fails closed, naming the option", async () => {
+    const seam = seamFetch({ legacy: true });
+    const err = await rejectionOf(read(seam));
+    expect(err).toBeInstanceOf(PostQuantumSignatureFailed);
+    expect((err as Error).message).toContain("postQuantum: false");
+  });
+
+  test("postQuantum false talks to a sidecar without ML-DSA-65 support", async () => {
+    const seam = seamFetch({ legacy: true });
+    await expect(read(seam, false)).resolves.toBe(SINGLE_RESULT_BALANCE_HEX);
+    expect(new globalThis.URL(seam.attestation.urls[0] ?? "").searchParams.has("v")).toBe(false);
+  });
+
+  test("confidential mode: a node without ML-DSA-65 support fails, postQuantum false works", async () => {
+    const server = await serveTestNode(createTestNode({ postQuantum: false }));
+    onTestFinished(() => server.close());
+    const transport = (postQuantum?: boolean) =>
+      vrpcHttp(`${server.url}/eth_vrpc`, {
+        confidential: true,
+        hardwareVerifier: mockHardwareVerifier(),
+        ...(postQuantum === undefined ? {} : { postQuantum }),
+      })({ chain: TEST_CHAIN } as never);
+    const err = await rejectionOf(transport().value?.ready() ?? Promise.resolve());
+    expect(err).toBeInstanceOf(AttestationFailed);
+    expect(err).toMatchObject({ reason: "report-data-version" });
+    await expect(
+      transport(false).config.request({ method: "eth_blockNumber", params: [] }),
+    ).resolves.toBe("0x10");
   });
 });

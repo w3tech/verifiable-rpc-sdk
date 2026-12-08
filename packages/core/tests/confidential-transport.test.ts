@@ -225,7 +225,7 @@ describe("default transport over HTTP", () => {
     expect(text.decode(response.body)).toBe(UPSTREAM_BODY);
     expect(h.log.map((entry) => entry.method)).toEqual(["GET", "POST"]);
     expect(h.log[0]?.path).toMatch(
-      new RegExp(`^/eth_vrpc/${KEY}/attestation\\?nonce=[0-9a-f]{64}$`),
+      new RegExp(`^/eth_vrpc/${KEY}/attestation\\?nonce=[0-9a-f]{64}&v=2$`),
     );
     expect(h.log[1]?.path).toBe(`/eth_vrpc/${KEY}/confidential?node_id=${NODE_ID}`);
     expect(h.log[1]?.contentType).toBe("message/ohttp-req");

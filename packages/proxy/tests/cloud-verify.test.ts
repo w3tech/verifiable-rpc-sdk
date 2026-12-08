@@ -6,7 +6,7 @@
 
 import http from "node:http";
 import { DEFAULT_PHALA_VERIFY_ENDPOINT } from "@w3tech.io/vrpc-core";
-import { attestationBody, createTestNode } from "@w3tech.io/vrpc-test-support";
+import { attestationBody, createTestNode, requestedVersion } from "@w3tech.io/vrpc-test-support";
 import { closeServer, listen, serveTestNode } from "@w3tech.io/vrpc-test-support/server";
 import * as undici from "undici";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
@@ -32,9 +32,12 @@ function mockNetwork() {
       return new undici.Response("unavailable", { status: 503 });
     }
     const nonce = new URL(url).searchParams.get("nonce") ?? "";
-    return new undici.Response(attestationBody(nonce), {
-      headers: { "content-type": "application/json" },
-    });
+    return new undici.Response(
+      attestationBody(nonce, { reportDataVersion: requestedVersion(url) }),
+      {
+        headers: { "content-type": "application/json" },
+      },
+    );
   });
   return { globalFetch, calls };
 }

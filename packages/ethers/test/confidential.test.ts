@@ -52,7 +52,7 @@ describe("a single call", () => {
 
     expect(server.requests.map((r) => r.method)).toEqual(["GET", "POST"]);
     const [get, post] = server.requests;
-    expect(get?.url).toMatch(/^\/eth_vrpc\/attestation\?nonce=[0-9a-f]{64}$/);
+    expect(get?.url).toMatch(/^\/eth_vrpc\/attestation\?nonce=[0-9a-f]{64}&v=2$/);
     expect(post?.url).toBe(`/eth_vrpc/confidential?node_id=${NODE_ID}`);
     expect(post?.headers["content-type"]).toBe("message/ohttp-req");
     for (const request of server.requests) {
@@ -89,7 +89,7 @@ describe("a single call", () => {
     const [get, post] = server.requests;
     expect(server.requests).toHaveLength(2);
     expect(get?.method).toBe("GET");
-    expect(get?.url).toMatch(new RegExp(`^/eth_vrpc/${KEY}/attestation\\?nonce=[0-9a-f]{64}$`));
+    expect(get?.url).toMatch(new RegExp(`^/eth_vrpc/${KEY}/attestation\\?nonce=[0-9a-f]{64}&v=2$`));
     expect(post?.method).toBe("POST");
     expect(post?.url).toBe(`/eth_vrpc/${KEY}/confidential?node_id=${NODE_ID}`);
     expect(post?.headers["content-type"]).toBe("message/ohttp-req");

@@ -27,6 +27,7 @@ type MockSidecarTamper =
   | "none"
   | "flip-byte"
   | "drop-timestamp-header"
+  | "drop-mldsa-header"
   | "unsigned"
   | "stale-timestamp"
   | "wrong-chain";
@@ -111,6 +112,9 @@ export async function startMockSidecar(opts: MockSidecarOptions = {}): Promise<M
       const headers: Record<string, string | string[]> = tamper === "unsigned" ? {} : signed;
       if (tamper === "drop-timestamp-header") {
         delete headers["vRPC-Timestamp"];
+      }
+      if (tamper === "drop-mldsa-header") {
+        delete headers["vRPC-Signature-MLDSA65"];
       }
       if (contentEncoding !== undefined) {
         headers["content-encoding"] = contentEncoding;

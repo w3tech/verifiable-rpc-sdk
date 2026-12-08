@@ -3,7 +3,7 @@
 // In-test node that attests and answers sealed requests with signed, sealed responses.
 
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { attestationBody } from "./attestation";
+import { attestationBody, requestedVersion } from "./attestation";
 import { CHAIN_ID, NODE_ID, NODE_SEED } from "./fixtures";
 import { createRecipient } from "./recipient";
 import { type SignOptions, signResponse } from "./sign";
@@ -40,6 +40,11 @@ export interface TestNodeOptions {
   /** Sent as `vRPC-NodeId`; `null` omits the header. Default `NODE_ID`. */
   nodeId?: string | null;
   upstream?: TestUpstream | undefined;
+  /**
+   * `false` answers as a sidecar without ML-DSA-65 support: no `vRPC-Signature-MLDSA65`, no
+   * `mldsaPubkey` or `reportDataVersion`, and `v=2` ignored. Default `true`.
+   */
+  postQuantum?: boolean;
 }
 
 type TestSignOptions = Omit<SignOptions, "nodeId">;
@@ -126,16 +131,22 @@ export function createTestNode(options: TestNodeOptions = {}): TestNode {
   const nodeId = options.nodeId === undefined ? NODE_ID : options.nodeId;
   const nodeIdHeader: Record<string, string> = nodeId === null ? {} : { "vRPC-NodeId": nodeId };
   const upstream = options.upstream ?? defaultUpstream;
+  const postQuantum = options.postQuantum !== false;
   const requests: TestOuterRequest[] = [];
   let attestationCount = 0;
   let confidential: ConfidentialHandler = (context) => context.normal();
   let attestation: AttestationHandler = (context) => context.normal();
 
-  function attestationResponse(nonceHex: string): TestOuterResponse {
+  function attestationResponse(nonceHex: string, url: string): TestOuterResponse {
+    const body = attestationBody(nonceHex, {
+      seed,
+      legacy: !postQuantum,
+      reportDataVersion: requestedVersion(url),
+    });
     return {
       status: 200,
       headers: { "content-type": "application/json", ...nodeIdHeader },
-      body: utf8.encode(attestationBody(nonceHex, { seed })),
+      body: utf8.encode(body),
     };
   }
 
@@ -149,6 +160,7 @@ export function createTestNode(options: TestNodeOptions = {}): TestNode {
       timestampMs: signOptions.timestampMs,
       pubkeyHex: signOptions.pubkeyHex ?? (signOptions.seed === undefined ? pubkeyHex : undefined),
       nodeId: nodeId ?? undefined,
+      postQuantum: signOptions.postQuantum ?? postQuantum,
     });
   }
 
@@ -187,7 +199,7 @@ export function createTestNode(options: TestNodeOptions = {}): TestNode {
       return attestation({
         request,
         nonceHex,
-        normal: async () => attestationResponse(nonceHex),
+        normal: async () => attestationResponse(nonceHex, request.url),
       });
     }
     if (

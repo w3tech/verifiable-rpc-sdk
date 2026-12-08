@@ -16,6 +16,7 @@ const BUNDLED_PINS: Record<string, string> = {
   "@hpke/core": "1.9.0",
   "@hpke/dhkem-x25519": "1.8.0",
   "@noble/curves": "2.4.0",
+  "@noble/post-quantum": "0.7.1",
   "bhttp-ts": "0.6.1",
 };
 const TRANSITIVE_PINS: Record<string, { version: string; parents: string[] }> = {
@@ -28,6 +29,7 @@ const BUNDLED_PACKAGES = [
   "@hpke/dhkem-x25519",
   "@hpke/common",
   "@noble/curves",
+  "@noble/post-quantum",
   "bhttp-ts",
   "quicvarint",
 ];
@@ -297,7 +299,7 @@ describe("bundling", () => {
       }
       for (const file of readdirSync(distDir).filter((name) => name.endsWith(".d.ts"))) {
         expect(readFileSync(join(distDir, file), "utf8")).not.toMatch(
-          /@hpke|@noble\/curves|bhttp-ts|quicvarint/,
+          /@hpke|@noble\/curves|@noble\/post-quantum|bhttp-ts|quicvarint/,
         );
       }
     },

@@ -257,7 +257,8 @@ describe("delivered inner responses", () => {
 });
 
 describe("client options", () => {
-  test("no option can relax the signature, pin or replay-window check", () => {
+  test("no option can relax the Ed25519 signature, pin or replay-window check", () => {
+    // postQuantum: false drops only the ML-DSA-65 check.
     expectTypeOf<keyof ConfidentialClientOptions>().toEqualTypeOf<
       | "url"
       | "chainId"
@@ -268,6 +269,7 @@ describe("client options", () => {
       | "hardwareVerifier"
       | "fetch"
       | "transport"
+      | "postQuantum"
     >();
   });
 });

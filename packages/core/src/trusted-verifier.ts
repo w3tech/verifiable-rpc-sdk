@@ -2,6 +2,8 @@
 // Copyright 2026 Web3 Technologies, Inc.
 // TrustedVerifier: `verifyResponse`, then a TTL pubkey cache, then one shared `attestNode` per
 // unknown signer, bounded by a deadline. A pubkey is cached only after its attestation verified.
+// With `postQuantum` on, the cache also holds the node's attested ML-DSA-65 key, and every
+// response's ML-DSA-65 signature is checked against it.
 
 import type { HardwareVerifier } from "@w3tech.io/dstack-verify";
 import { LRUCache } from "lru-cache";
@@ -10,7 +12,8 @@ import { attestNode } from "./attestation";
 import { pickVrpcHeaders, truncateHex } from "./log-redact";
 import type { Logger } from "./logger";
 import { checkOptions, resolveSeams, type Seams } from "./options";
-import { type ResponseHeaders, type VerifiedPair, verifyResponse } from "./verify";
+import { readPostQuantumSignature, verifyPostQuantumSignature } from "./post-quantum";
+import { type ResponseHeaders, type VerifiedPair, verifySignedResponse } from "./verify";
 
 /** Default max distinct verified pubkeys held in the cache before LRU eviction. */
 const DEFAULT_PUBKEY_CACHE_MAX = 1024;
@@ -50,21 +53,38 @@ export interface TrustedVerifierOptions {
    * break verification.
    */
   logger?: Logger | undefined;
+  /**
+   * Post-quantum verification, on unless `false`: the node is attested with the version 2 report
+   * data, which also binds its ML-DSA-65 key, and every response must carry a valid
+   * `vRPC-Signature-MLDSA65` next to its Ed25519 signature. `false` accepts Ed25519-only responses
+   * and attests the Ed25519 key alone; a sidecar without ML-DSA-65 support needs it.
+   */
+  postQuantum?: boolean | undefined;
 }
+
+/** The node's attested ML-DSA-65 key; `undefined` with `postQuantum` off. */
+type AttestedKeys = { mldsaPubkey: Uint8Array | undefined };
 
 /** Verifies signed responses and attests each unknown signer once per cache TTL. */
 export class TrustedVerifier {
-  private readonly cache: LRUCache<string, true>;
-  private readonly inflight = new Map<string, Promise<void>>();
+  private readonly cache: LRUCache<string, AttestedKeys>;
+  private readonly inflight = new Map<string, Promise<AttestedKeys>>();
   private readonly attestationUrl: string;
   private readonly headers: Record<string, string>;
   private readonly seams: Seams;
   private readonly ttlMs: number;
+  private readonly postQuantum: boolean;
 
   constructor(opts: TrustedVerifierOptions) {
-    const { chainId, replayWindowMs, pubkeyCacheTtlMs: ttlMs } = checkOptions(opts, ["chainId"]);
+    const {
+      chainId,
+      replayWindowMs,
+      pubkeyCacheTtlMs: ttlMs,
+      postQuantum,
+    } = checkOptions(opts, ["chainId"]);
     this.ttlMs = ttlMs;
-    this.cache = new LRUCache<string, true>({
+    this.postQuantum = postQuantum;
+    this.cache = new LRUCache<string, AttestedKeys>({
       max: opts.pubkeyCacheMax ?? DEFAULT_PUBKEY_CACHE_MAX,
       ttl: ttlMs,
       updateAgeOnGet: false,
@@ -75,7 +95,11 @@ export class TrustedVerifier {
     this.seams = resolveSeams(opts, chainId, replayWindowMs);
   }
 
-  /** `verifyResponse` (throws propagate), then the cache, then a shared `attestNode` on a miss; caches only after success. */
+  /**
+   * `verifyResponse` (throws propagate), then the cache, then a shared `attestNode` on a miss; caches
+   * only after success. With `postQuantum` on, the ML-DSA-65 header is read before the attestation
+   * and its signature verified after it.
+   */
   async verify(
     requestBytes: Uint8Array,
     responseBytes: Uint8Array,
@@ -94,31 +118,42 @@ export class TrustedVerifier {
       });
     }
 
-    const pair = await verifyResponse(requestBytes, responseBytes, headers, verifyOptions);
+    const { pair, preImage } = await verifySignedResponse(
+      requestBytes,
+      responseBytes,
+      headers,
+      verifyOptions,
+    );
 
     const pubkeyHex = pair.verification.pubkeyHex;
-    const fresh = this.cache.has(pubkeyHex);
+    // Read first: a response without a usable ML-DSA-65 signature never triggers an attestation.
+    const mldsaSignature = this.postQuantum
+      ? readPostQuantumSignature(headers, pubkeyHex)
+      : undefined;
+    let keys = this.cache.peek(pubkeyHex);
+    const fresh = keys !== undefined;
     logger?.debug("cache.lookup", {
       pubkeyHex,
       hit: fresh,
       ...(fresh ? { note: "cached → skip attestation" } : {}),
     });
-    if (fresh) {
-      return pair;
+    if (keys === undefined) {
+      // No await between the cache check and registering the flight: concurrent callers share it.
+      let flight = this.inflight.get(pubkeyHex);
+      if (flight === undefined) {
+        flight = this.attest(pubkeyHex, pair.nodeId).finally(() => this.inflight.delete(pubkeyHex));
+        this.inflight.set(pubkeyHex, flight);
+      }
+      keys = await flight;
     }
-
-    // No await between the cache check and registering the flight: concurrent callers share it.
-    let flight = this.inflight.get(pubkeyHex);
-    if (flight === undefined) {
-      flight = this.attest(pubkeyHex, pair.nodeId).finally(() => this.inflight.delete(pubkeyHex));
-      this.inflight.set(pubkeyHex, flight);
+    if (mldsaSignature !== undefined) {
+      verifyPostQuantumSignature(mldsaSignature, preImage, keys.mldsaPubkey, pubkeyHex, logger);
     }
-    await flight;
     return pair;
   }
 
-  private async attest(pubkeyHex: string, nodeId: string | undefined): Promise<void> {
-    await attestNode({
+  private async attest(pubkeyHex: string, nodeId: string | undefined): Promise<AttestedKeys> {
+    const { mldsaPubkey } = await attestNode({
       transport: this.seams.transport,
       attestationUrl: this.attestationUrl,
       headers: this.headers,
@@ -126,8 +161,11 @@ export class TrustedVerifier {
       logger: this.seams.logger,
       expectPubkey: pubkeyHex,
       nodeId,
+      postQuantum: this.postQuantum,
     });
-    this.cache.set(pubkeyHex, true);
+    const keys: AttestedKeys = { mldsaPubkey };
+    this.cache.set(pubkeyHex, keys);
     this.seams.logger?.debug("cache.store", { pubkeyHex, ttlMs: this.ttlMs });
+    return keys;
   }
 }

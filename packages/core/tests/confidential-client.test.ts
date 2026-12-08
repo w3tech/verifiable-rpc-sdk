@@ -73,7 +73,7 @@ describe("ConfidentialClient", () => {
     expect(attestation?.method).toBe("GET");
     expect(attestation?.url.startsWith(`${KEYED_URL}/attestation?nonce=`)).toBe(true);
     expect(attestation?.url.slice(`${KEYED_URL}/attestation?nonce=`.length)).toMatch(
-      /^[0-9a-f]{64}$/,
+      /^[0-9a-f]{64}&v=2$/,
     );
     expect(attestation?.url).not.toContain("node_id");
     expect(attestation?.body).toBeUndefined();

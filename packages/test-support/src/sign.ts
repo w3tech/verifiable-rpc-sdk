@@ -3,8 +3,10 @@
 // Test node signing key material and response signer.
 
 import { ed25519 } from "@noble/curves/ed25519.js";
+import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { CHAIN_ID } from "./fixtures";
 
 export { bytesToHex as toHex } from "@noble/hashes/utils.js";
@@ -18,9 +20,53 @@ export interface SignOptions {
   timestampMs?: bigint | number | undefined;
   pubkeyHex?: string | undefined;
   nodeId?: string | undefined;
+  /** `false` omits `vRPC-Signature-MLDSA65`, as a sidecar without ML-DSA-65 support. Default `true`. */
+  postQuantum?: boolean | undefined;
 }
 
 const utf8 = new TextEncoder();
+const MLDSA_KEY_INFO = utf8.encode("vRPC ML-DSA-65 signing key v1");
+const mldsaKeys = new Map<string, { publicKey: Uint8Array; secretKey: Uint8Array }>();
+
+/** The ML-DSA-65 key pair the sidecar derives from an Ed25519 seed (HKDF-SHA256, empty salt). */
+export function mldsaKeyPair(seed: Uint8Array): { publicKey: Uint8Array; secretKey: Uint8Array } {
+  const id = bytesToHex(seed);
+  let keys = mldsaKeys.get(id);
+  if (keys === undefined) {
+    keys = ml_dsa65.keygen(hkdf(sha256, seed, new Uint8Array(0), MLDSA_KEY_INFO, 32));
+    mldsaKeys.set(id, keys);
+  }
+  return keys;
+}
+
+/** Standard base64 of a deterministic ML-DSA-65 signature over `message`, as the sidecar sends it. */
+export function mldsaSignatureBase64(message: Uint8Array, seed: Uint8Array = TEST_SEED): string {
+  const signature = ml_dsa65.sign(message, mldsaKeyPair(seed).secretKey, { extraEntropy: false });
+  return toBase64(signature);
+}
+
+export function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+/** The 104-byte pre-image the sidecar signs. */
+export function preImageOf(
+  chainId: string,
+  request: Uint8Array,
+  response: Uint8Array,
+  timestampMs: bigint,
+): Uint8Array {
+  const timestampBytes = new Uint8Array(8);
+  new DataView(timestampBytes.buffer).setBigUint64(0, timestampMs, true);
+  return concatBytes(
+    sha256(utf8.encode(chainId)),
+    sha256(request),
+    sha256(response),
+    timestampBytes,
+  );
+}
 
 // vRPC-* headers over the 104-byte pre-image, built here rather than by core.
 export function signResponse(
@@ -33,18 +79,14 @@ export function signResponse(
   const pubkeyHex =
     options.seed === undefined ? TEST_PUBKEY_HEX : `0x${bytesToHex(ed25519.getPublicKey(seed))}`;
   const timestamp = BigInt(options.timestampMs ?? Date.now());
-  const timestampBytes = new Uint8Array(8);
-  new DataView(timestampBytes.buffer).setBigUint64(0, timestamp, true);
-  const preImage = concatBytes(
-    sha256(utf8.encode(chainId)),
-    sha256(request),
-    sha256(response),
-    timestampBytes,
-  );
+  const preImage = preImageOf(chainId, request, response, timestamp);
   return {
     "vRPC-Signature": `0x${bytesToHex(ed25519.sign(preImage, seed))}`,
     "vRPC-Timestamp": timestamp.toString(),
     "vRPC-Pubkey": options.pubkeyHex ?? pubkeyHex,
+    ...(options.postQuantum === false
+      ? {}
+      : { "vRPC-Signature-MLDSA65": mldsaSignatureBase64(preImage, seed) }),
     ...(options.nodeId === undefined ? {} : { "vRPC-NodeId": options.nodeId }),
   };
 }
@@ -79,6 +121,8 @@ export interface SignedAnswerOptions {
   signingChainId?: string | undefined;
   status?: number | undefined;
   nodeId?: string | undefined;
+  /** `false` omits `vRPC-Signature-MLDSA65`. Default `true`. */
+  postQuantum?: boolean | undefined;
 }
 
 // `responseBody` as an open-mode node answers `request`, with signedJsonHeaders.
@@ -92,6 +136,7 @@ export function signedAnswer(
     ? { "content-type": "application/json" }
     : signedJsonHeaders(options.signingChainId ?? CHAIN_ID, request, body, {
         nodeId: options.nodeId,
+        postQuantum: options.postQuantum,
       });
   return {
     status: options.status ?? 200,

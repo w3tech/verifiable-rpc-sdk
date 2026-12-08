@@ -19,6 +19,13 @@ export interface VrpcHttpOptions {
    */
   confidential?: boolean;
   /**
+   * Post-quantum verification, on unless `false`: the node is attested with the version 2 report
+   * data, which also binds its ML-DSA-65 key, and every response must carry a valid
+   * `vRPC-Signature-MLDSA65` (ML-DSA-65, FIPS 204) next to its Ed25519 signature. Applies in both
+   * modes. `false` accepts Ed25519-only responses; a sidecar without ML-DSA-65 support needs it.
+   */
+  postQuantum?: boolean;
+  /**
    * Replay window (ms) forwarded to `verifyResponse`. Omitted → vrpc-core
    * default (60s). Tests pass a wide window to neutralize static-fixture
    * staleness.

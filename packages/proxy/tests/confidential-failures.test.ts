@@ -317,12 +317,13 @@ const postRows: Row[] = [
   },
   {
     title: "decoded answer over the body limit",
-    config: { maxBodyBytes: 4096 },
+    // Above the version 2 attestation answer, which carries the 1952-byte ML-DSA-65 key in hex.
+    config: { maxBodyBytes: 8192 },
     install: () => {
       answer = () => ({
         status: 200,
         headers: { "content-type": "application/octet-stream" },
-        body: Buffer.alloc(8192, 0x61),
+        body: Buffer.alloc(16384, 0x61),
       });
     },
     status: 502,

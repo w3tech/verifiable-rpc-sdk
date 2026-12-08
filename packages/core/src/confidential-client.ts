@@ -24,8 +24,9 @@ import type { Logger } from "./logger";
 import { attestPin, type Pin, PinSlot } from "./node-session";
 import { openResponse, type SealedRequest, sealRequest } from "./ohttp";
 import { checkOptions, resolveSeams, withoutContentType } from "./options";
+import { readPostQuantumSignature, verifyPostQuantumSignature } from "./post-quantum";
 import { type ConfidentialTransport, guardedSend, MAX_RESPONSE_BYTES } from "./transport";
-import { getHeader, type VerifyResponseOptions, verifyResponse } from "./verify";
+import { getHeader, type VerifyResponseOptions, verifySignedResponse } from "./verify";
 
 export interface ConfidentialClientOptions {
   /** The vRPC endpoint, with the API key in the path or passed in `headers`. */
@@ -48,6 +49,13 @@ export interface ConfidentialClientOptions {
    */
   fetch?: typeof fetch | undefined;
   transport?: ConfidentialTransport | undefined;
+  /**
+   * Post-quantum verification, on unless `false`: the pinned node is attested with the version 2
+   * report data, which also binds its ML-DSA-65 key, and every answer must carry a valid
+   * `vRPC-Signature-MLDSA65` before it is opened. `false` accepts Ed25519-only answers; a sidecar
+   * without ML-DSA-65 support needs it.
+   */
+  postQuantum?: boolean | undefined;
 }
 
 /** The node the client is pinned to. */
@@ -96,15 +104,17 @@ export class ConfidentialClient {
   readonly #transport: ConfidentialTransport;
   readonly #logger: Logger | undefined;
   readonly #verifyOptions: VerifyResponseOptions;
+  readonly #postQuantum: boolean;
   readonly #slot: PinSlot;
 
   constructor(options: ConfidentialClientOptions) {
     this.#headers = withoutContentType(options.headers);
-    const { urls, chainId, replayWindowMs, pubkeyCacheTtlMs } = checkOptions(
+    const { urls, chainId, replayWindowMs, pubkeyCacheTtlMs, postQuantum } = checkOptions(
       { ...options, headers: this.#headers },
       ["url", "chainId"],
     );
     this.#confidentialUrl = urls.confidentialUrl;
+    this.#postQuantum = postQuantum;
     const { transport, hardwareVerifier, logger, verifyOptions } = resolveSeams(
       options,
       chainId,
@@ -122,6 +132,7 @@ export class ConfidentialClient {
           headers: { ...headers },
           hardwareVerifier,
           logger,
+          postQuantum,
         }),
       pubkeyCacheTtlMs,
     );
@@ -218,7 +229,7 @@ export class ConfidentialClient {
       if (status >= 400 && status <= 499) throw new RequestRejected(status, pin.nodeId, reported);
       throw new UnexpectedResponse(status, pin.nodeId, reported);
     }
-    const verified = await verifyResponse(
+    const { pair: verified, preImage } = await verifySignedResponse(
       sealed.body,
       response.body,
       response.headers,
@@ -226,6 +237,15 @@ export class ConfidentialClient {
     );
     if (verified.verification.pubkeyHex !== pin.pubkeyHex) {
       throw new ConfidentialSignerMismatch(pin.pubkeyHex, verified.verification.pubkeyHex);
+    }
+    if (this.#postQuantum) {
+      verifyPostQuantumSignature(
+        readPostQuantumSignature(response.headers, pin.pubkeyHex),
+        preImage,
+        pin.mldsaPubkey,
+        pin.pubkeyHex,
+        this.#logger,
+      );
     }
 
     return decodeInnerResponse(await openResponse(sealed.opener, response.body));

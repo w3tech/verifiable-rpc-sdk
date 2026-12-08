@@ -21,7 +21,7 @@ export class AttestationFailed extends VerificationError {
 }
 
 // @public (undocumented)
-export type AttestationFailedReason = "malformed" | "pubkey-mismatch" | "check";
+export type AttestationFailedReason = "malformed" | "pubkey-mismatch" | "check" | "report-data-version";
 
 // @public
 export class AttestationUnavailable extends UnavailableError {
@@ -168,7 +168,23 @@ export class MissingHeader extends VerificationError {
 }
 
 // @public (undocumented)
-export type OptionName = "url" | "chainId" | "headers" | "replayWindowMs" | "pubkeyCacheTtlMs" | "confidential";
+export type OptionName = "url" | "chainId" | "headers" | "replayWindowMs" | "pubkeyCacheTtlMs" | "confidential" | "postQuantum";
+
+// @public
+export class PostQuantumSignatureFailed extends VerificationError {
+    constructor(reason: PostQuantumSignatureFailedReason, detail: string, pubkeyHex: string);
+    // (undocumented)
+    readonly detail: string;
+    // (undocumented)
+    readonly kind: "PostQuantumSignatureFailed";
+    // (undocumented)
+    readonly pubkeyHex: string;
+    // (undocumented)
+    readonly reason: PostQuantumSignatureFailedReason;
+}
+
+// @public (undocumented)
+export type PostQuantumSignatureFailedReason = "missing" | "malformed" | "invalid";
 
 // @public
 export class RequestRejected extends UnavailableError {
@@ -251,7 +267,7 @@ export abstract class VerificationError extends VrpcError {
 }
 
 // @public (undocumented)
-export type VerificationErrorKind = "MissingHeader" | "MalformedHeader" | "InvalidChainId" | "BadSignature" | "StaleTimestamp" | "InvalidNonce" | "AttestationFailed" | "ConfidentialSignerMismatch" | "ConfidentialDecryptFailed" | "MalformedConfidentialResponse";
+export type VerificationErrorKind = "MissingHeader" | "MalformedHeader" | "InvalidChainId" | "BadSignature" | "StaleTimestamp" | "InvalidNonce" | "AttestationFailed" | "ConfidentialSignerMismatch" | "ConfidentialDecryptFailed" | "MalformedConfidentialResponse" | "PostQuantumSignatureFailed";
 
 // @public
 export abstract class VrpcError extends Error {

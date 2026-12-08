@@ -144,6 +144,16 @@ export async function verifyResponse(
   responseHeaders: ResponseHeaders,
   opts: VerifyResponseOptions,
 ): Promise<VerifiedPair> {
+  return (await verifySignedResponse(requestBytes, rawResponseBytes, responseHeaders, opts)).pair;
+}
+
+/** {@link verifyResponse}, also returning the pre-image the ML-DSA-65 signature covers. */
+export async function verifySignedResponse(
+  requestBytes: Uint8Array,
+  rawResponseBytes: Uint8Array,
+  responseHeaders: ResponseHeaders,
+  opts: VerifyResponseOptions,
+): Promise<{ pair: VerifiedPair; preImage: Uint8Array }> {
   // Validate the configured chain id ONCE at entry — fail-fast with
   // InvalidChainId before any header parsing. The trimmed return value is what
   // gets bound into the pre-image, mirroring the sidecar's boot validation.
@@ -236,7 +246,7 @@ export async function verifyResponse(
 
   // Return the verified pair. Omit nodeId entirely when absent
   // (exactOptionalPropertyTypes).
-  return {
+  const pair: VerifiedPair = {
     responseBytes: rawResponseBytes,
     ...(nodeId === null ? {} : { nodeId }),
     verification: {
@@ -246,4 +256,5 @@ export async function verifyResponse(
       preImageSha256,
     },
   };
+  return { pair, preImage };
 }

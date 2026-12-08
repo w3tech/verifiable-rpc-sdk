@@ -1,3 +1,4 @@
+import { hexToBytes } from "@noble/hashes/utils.js";
 import { AttestationError, type HardwareVerifier } from "@w3tech.io/dstack-verify";
 import {
   type AttestationContext,
@@ -9,6 +10,7 @@ import {
   mockHardwareVerifier,
   NODE_ID,
   rejectionOf,
+  reportDataV2Hex,
   type TestOuterResponse,
 } from "@w3tech.io/vrpc-test-support";
 import ed25519ToX25519 from "@w3tech.io/vrpc-test-support/vectors/ed25519-to-x25519.json";
@@ -73,7 +75,8 @@ describe("ConfidentialClient attestation: attested key", () => {
       node.setAttestation((context) =>
         edited(context, (body) => {
           body.pubkey = `0x${ed25519PublicKey}`;
-          body.quote.report_data = `${ed25519PublicKey}${context.nonceHex}`;
+          const mldsaPubkey = hexToBytes(String(body.mldsaPubkey).slice(2));
+          body.quote.report_data = `${reportDataV2Hex(ed25519PublicKey, mldsaPubkey)}${context.nonceHex}`;
         }),
       );
       const verifier = countingVerifier();
@@ -119,7 +122,7 @@ describe("ConfidentialClient attestation: request", () => {
     const url = new URL(get?.url ?? "");
     expect(`${url.origin}${url.pathname}`).toBe(`${BASE_URL}/attestation`);
     expect(url.searchParams.get("nonce")).toMatch(/^[0-9a-f]{64}$/);
-    expect(url.search).toBe(`?nonce=${url.searchParams.get("nonce")}`);
+    expect(url.search).toBe(`?nonce=${url.searchParams.get("nonce")}&v=2`);
     expect(url.searchParams.has("node_id")).toBe(false);
     expect(get?.body).toBeUndefined();
     expect(get?.headers).toEqual({ "x-api-key": KEY });

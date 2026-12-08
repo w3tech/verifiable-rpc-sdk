@@ -16,6 +16,7 @@ import { raceAbort } from "./abort";
 import { AttestationFailed, AttestationUnavailable, InvalidNonce } from "./errors";
 import { byteLen, truncateHex } from "./log-redact";
 import type { Logger } from "./logger";
+import { attestedPostQuantumKey, REPORT_DATA_V2_QUERY, reportDataV2Binding } from "./post-quantum";
 import { type ConfidentialTransport, fetchTransport, guardedSend } from "./transport";
 import { getHeader, NODE_ID_RE } from "./verify";
 
@@ -93,18 +94,29 @@ interface GetAttestationOptions {
   headers: Record<string, string>;
   nodeId?: string | undefined;
   signal?: AbortSignal | undefined;
+  /** Asks for the version 2 report data, which also binds the ML-DSA-65 key. */
+  postQuantum?: boolean | undefined;
+}
+
+interface AttestationAnswer {
+  attestation: Attestation;
+  /** The whole JSON object, for the fields only post-quantum mode reads. */
+  answer: Record<string, unknown>;
+  nodeId: string | undefined;
+  status: number;
 }
 
 async function getAttestation(
   transport: ConfidentialTransport,
   opts: GetAttestationOptions,
-): Promise<{ attestation: Attestation; nodeId: string | undefined; status: number }> {
+): Promise<AttestationAnswer> {
   const response = await guardedSend(
     transport,
     {
       method: "GET",
       url:
         `${opts.attestationUrl}?nonce=${bytesToHex(opts.nonce)}` +
+        (opts.postQuantum === true ? `&${REPORT_DATA_V2_QUERY}` : "") +
         (opts.nodeId === undefined ? "" : `&node_id=${encodeURIComponent(opts.nodeId)}`),
       headers: opts.headers,
       ...(opts.signal === undefined ? {} : { signal: opts.signal }),
@@ -122,7 +134,7 @@ async function getAttestation(
   if (nodeId !== undefined && !NODE_ID_RE.test(nodeId)) {
     throw new AttestationFailed("malformed", "vRPC-NodeId must be a single node id");
   }
-  return { attestation: parseAttestationBody(response.body), nodeId, status: response.status };
+  return { ...parseAttestationBody(response.body), nodeId, status: response.status };
 }
 
 // Above the gateway's attestation timeout plus the hardware verifier's.
@@ -139,6 +151,8 @@ export interface AttestNodeOptions {
   expectPubkey?: string;
   /** Open mode: `vRPC-NodeId` of the signed response, sent as `node_id`. */
   nodeId?: string | undefined;
+  /** Attest with the version 2 report data and return the ML-DSA-65 key it binds. */
+  postQuantum: boolean;
 }
 
 export interface NodeAttestation<NodeId extends string | undefined = string | undefined> {
@@ -146,6 +160,8 @@ export interface NodeAttestation<NodeId extends string | undefined = string | un
   pubkeyHex: string;
   composeHash: string;
   attestedAt: number;
+  /** The attested ML-DSA-65 public key (1952 bytes); `undefined` with `postQuantum` off. */
+  mldsaPubkey: Uint8Array | undefined;
 }
 
 const ATTESTED_PUBKEY_RE = /^0x[0-9a-fA-F]{64}$/;
@@ -184,12 +200,13 @@ async function attest(opts: AttestNodeOptions, signal: AbortSignal): Promise<Nod
     ...(opts.nodeId === undefined ? {} : { nodeId: opts.nodeId }),
     nonce: bytesToHex(nonce),
   });
-  const { attestation, nodeId, status } = await getAttestation(opts.transport, {
+  const { attestation, answer, nodeId, status } = await getAttestation(opts.transport, {
     attestationUrl: opts.attestationUrl,
     nonce,
     headers: opts.headers,
     nodeId: opts.nodeId,
     signal,
+    postQuantum: opts.postQuantum,
   });
   if (expectPubkey === undefined && nodeId === undefined) {
     throw new AttestationUnavailable("node-id-missing", { status });
@@ -208,11 +225,18 @@ async function attest(opts: AttestNodeOptions, signal: AbortSignal): Promise<Nod
       throw new AttestationFailed("pubkey-mismatch", `expected ${expectPubkey}, got ${pubkeyHex}`);
     }
   }
+  // Version 2 report data binds a digest of both keys where version 1 has the Ed25519 key.
+  const mldsaPubkey = opts.postQuantum ? attestedPostQuantumKey(answer) : undefined;
+  const boundKeyHex =
+    mldsaPubkey === undefined ? pubkeyHex : reportDataV2Binding(pubkeyHex, mldsaPubkey);
   if (logger) {
     logger.debug("attestation.received", {
       reportData: attestation.quote.report_data,
       composeHash: attestation.composeHash,
       pubkeyHex,
+      ...(mldsaPubkey === undefined
+        ? {}
+        : { reportDataVersion: 2, mldsaPubkey: truncateHex(mldsaPubkey), binding: boundKeyHex }),
       quote: truncateHex(attestation.quote.quote),
       eventLog: byteLen(attestation.quote.event_log),
       appCompose: byteLen(new TextEncoder().encode(attestation.app_compose)),
@@ -221,7 +245,7 @@ async function attest(opts: AttestNodeOptions, signal: AbortSignal): Promise<Nod
   try {
     await verifyDstackAttestation(
       mapAttestationToBundle(attestation),
-      buildVerifyPolicy(pubkeyHex, nonce, opts.hardwareVerifier, logger),
+      buildVerifyPolicy(boundKeyHex, nonce, opts.hardwareVerifier, logger),
     );
   } catch (err) {
     if (err instanceof AttestationError) {
@@ -233,7 +257,13 @@ async function attest(opts: AttestNodeOptions, signal: AbortSignal): Promise<Nod
       cause: err,
     });
   }
-  return { nodeId, pubkeyHex, composeHash: attestation.composeHash, attestedAt: Date.now() };
+  return {
+    nodeId,
+    pubkeyHex,
+    composeHash: attestation.composeHash,
+    attestedAt: Date.now(),
+    mldsaPubkey,
+  };
 }
 
 /** `app_compose` is self-reported by the node: CHK-A2 self-consistency only, never a trust anchor. */
@@ -246,21 +276,27 @@ function mapAttestationToBundle(attestation: Attestation): AttestationBundle {
   };
 }
 
-/** Binds report_data to the pubkey and nonce; the hardware verifier always runs. */
+/**
+ * Binds report_data to the bound key (the Ed25519 pubkey, or the version 2 digest of both keys) and
+ * the nonce; the hardware verifier always runs.
+ */
 function buildVerifyPolicy(
-  pubkeyHex: string,
+  boundKeyHex: string,
   nonce: Uint8Array,
   hardwareVerifier: HardwareVerifier,
   logger: Logger | undefined,
 ): VerifyPolicy {
   return {
-    binding: { expectedPubkey: pubkeyHex, expectedNonce: bytesToHex(nonce) },
+    binding: { expectedPubkey: boundKeyHex, expectedNonce: bytesToHex(nonce) },
     hardwareVerifier,
     ...(logger === undefined ? {} : { logger }),
   };
 }
 
-function parseAttestationBody(bytes: Uint8Array): Attestation {
+function parseAttestationBody(bytes: Uint8Array): {
+  attestation: Attestation;
+  answer: Record<string, unknown>;
+} {
   let body: unknown;
   try {
     body = JSON.parse(new TextDecoder().decode(bytes));
@@ -268,7 +304,8 @@ function parseAttestationBody(bytes: Uint8Array): Attestation {
     // The platform parse error quotes the input.
     throw new AttestationFailed("malformed", "response is not valid JSON");
   }
-  return narrowAttestation(body);
+  const attestation = narrowAttestation(body);
+  return { attestation, answer: body as Record<string, unknown> };
 }
 
 /**

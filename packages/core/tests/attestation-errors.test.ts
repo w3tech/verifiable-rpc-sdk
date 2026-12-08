@@ -2,17 +2,22 @@
 // Copyright 2026 Web3 Technologies, Inc.
 // Every attestation outcome in both modes: each row runs through the open-mode TrustedVerifier
 // and the Ankr Confidential RPC handshake against the same `/attestation` answer, then checks
-// that the failure is not remembered.
+// that the failure is not remembered. Post-quantum mode is on (the default), so a valid answer is
+// the version 2 one.
 
 import { AttestationError } from "@w3tech.io/dstack-verify";
 import {
-  attestationBody,
+  type AttestationOptions,
+  attestationBody as anyAttestationBody,
   CHAIN_ID,
+  mldsaKeyPair,
   mockHardwareVerifier,
   NODE_ID,
   rejectionOf,
+  reportDataV2Hex,
   signResponse,
   TEST_PUBKEY_HEX,
+  TEST_SEED,
 } from "@w3tech.io/vrpc-test-support";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ATTESTATION_TIMEOUT_MS } from "../src/attestation";
@@ -30,7 +35,14 @@ const MiB = 1_048_576;
 const BASE_URL = "https://rpc.example/eth_vrpc";
 const SECRET = "sentinel-SECRET";
 const BAD_PUBKEY = "pubkey must be 0x + 64 hex chars";
+const BAD_MLDSA_PUBKEY = "mldsaPubkey must be 0x + 3904 hex chars";
 const NOT_JSON = "response is not valid JSON";
+const MLDSA_PUBKEY = mldsaKeyPair(TEST_SEED).publicKey;
+const BINDING = `0x${reportDataV2Hex(TEST_PUBKEY_HEX, MLDSA_PUBKEY)}`;
+
+/** The version 2 answer a sidecar with ML-DSA-65 support gives to `?v=2`. */
+const attestationBody = (nonceHex: string, options: AttestationOptions = {}) =>
+  anyAttestationBody(nonceHex, { reportDataVersion: 2, ...options });
 
 type ModeName = "open" | "confidential";
 
@@ -232,6 +244,61 @@ const ROWS: Row[] = [
     hardwareError: new TypeError("verifier bug"),
   },
   {
+    name: "a version 1 answer",
+    answer: (nonceHex) => reply(attestationBody(nonceHex, { reportDataVersion: 1 })),
+    error: failed(
+      "report-data-version",
+      "expected reportDataVersion 2, got 1: the node's sidecar or gateway does not serve /attestation?v=2; set postQuantum: false (vrpc-proxy: --no-post-quantum) to accept Ed25519 only",
+    ),
+  },
+  {
+    name: "an answer of a sidecar without ML-DSA-65 support",
+    answer: (nonceHex) => reply(attestationBody(nonceHex, { legacy: true })),
+    error: failed(
+      "report-data-version",
+      "the answer has no reportDataVersion: the node's sidecar or gateway does not serve /attestation?v=2; set postQuantum: false (vrpc-proxy: --no-post-quantum) to accept Ed25519 only",
+    ),
+  },
+  {
+    name: "a reportDataVersion that is a string",
+    answer: edited((body) => Object.assign(body, { reportDataVersion: "2" })),
+    error: failed("report-data-version"),
+  },
+  {
+    name: "an answer without mldsaPubkey",
+    answer: edited((body) => delete body.mldsaPubkey),
+    error: failed("malformed", BAD_MLDSA_PUBKEY),
+  },
+  {
+    name: "an mldsaPubkey one byte short",
+    answer: edited((body) =>
+      Object.assign(body, { mldsaPubkey: String(body.mldsaPubkey).slice(0, -2) }),
+    ),
+    error: failed("malformed", BAD_MLDSA_PUBKEY),
+  },
+  {
+    name: "an mldsaPubkey without 0x",
+    answer: edited((body) =>
+      Object.assign(body, { mldsaPubkey: String(body.mldsaPubkey).slice(2) }),
+    ),
+    error: failed("malformed", BAD_MLDSA_PUBKEY),
+  },
+  {
+    name: "report_data bound to the Ed25519 key alone",
+    answer: edited((body) => {
+      body.quote.report_data = `${TEST_PUBKEY_HEX.slice(2)}${String(body.quote.report_data).slice(64)}`;
+    }),
+    error: failed("check", undefined, "CHK-A1"),
+  },
+  {
+    name: "an mldsaPubkey other than the one report_data binds",
+    answer: edited((body) => {
+      const other = mldsaKeyPair(new Uint8Array(32).fill(9)).publicKey;
+      body.mldsaPubkey = `0x${Buffer.from(other).toString("hex")}`;
+    }),
+    error: failed("check", undefined, "CHK-A1"),
+  },
+  {
     name: "an attestation of another key",
     answer: (nonceHex) => reply(attestationBody(nonceHex, { seed: new Uint8Array(32).fill(9) })),
     error: failed("pubkey-mismatch"),
@@ -364,7 +431,7 @@ describe("attestation outcomes in both modes", () => {
       expect(verifyHardware).toHaveBeenCalledWith(
         { ...bundle, appCompose: "" },
         expect.objectContaining({
-          binding: { expectedPubkey: TEST_PUBKEY_HEX, expectedNonce: nonceHex },
+          binding: { expectedPubkey: BINDING, expectedNonce: nonceHex },
         }),
       );
       if (mode === "confidential") {
@@ -400,6 +467,7 @@ describe("attestation outcomes in both modes", () => {
     }
     expect(verifyHardware).toHaveBeenCalledTimes(hardwareCalls);
     expect(gets).toHaveLength(1);
+    expect(new URL(gets[0] ?? "").searchParams.get("v")).toBe("2");
     if (error !== undefined) {
       healthy = true;
       await attest();

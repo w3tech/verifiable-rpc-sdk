@@ -26,6 +26,7 @@ export default defineConfig({
     "@hpke/dhkem-x25519",
     "@hpke/common",
     "@noble/curves",
+    "@noble/post-quantum",
     "bhttp-ts",
     "quicvarint",
   ],

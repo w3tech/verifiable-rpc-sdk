@@ -83,7 +83,7 @@ describe("confidential mode", () => {
     const [get] = node.requests;
     expect(get?.method).toBe("GET");
     expect(get?.path).toBe("/test_vrpc/attestation");
-    expect(get?.url).toMatch(/^[^?]*\?nonce=[0-9a-f]{64}$/);
+    expect(get?.url).toMatch(/^[^?]*\?nonce=[0-9a-f]{64}&v=2$/);
     expect(countOf(node, isPost)).toBe(0);
   });
 
