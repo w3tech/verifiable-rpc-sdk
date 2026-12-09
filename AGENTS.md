@@ -2,7 +2,8 @@
 
 TypeScript verifier client for Ankr's verifiable RPC sidecar
 (`verifiable-rpc-sidecar`). Verifies JSON-RPC responses signed with the
-Module-Lattice-Based Digital Signature Algorithm (ML-DSA), parameter set ML-DSA-87, and
+Module-Lattice-Based Digital Signature Algorithm (ML-DSA; header names spell it without the
+hyphen (MLDSA)), parameter set ML-DSA-87, and
 fetches version 2 Intel Trust Domain Extensions (TDX) attestation quotes from the sidecar. Pairs with sidecar `v0.6.0`
 wire contract — string chain id hashed into a 104-byte pre-image; the signature
 covers the content-DECODED body, so it verifies on either transport encoding
