@@ -1,9 +1,9 @@
 # verifiable-rpc-sdk
 
 TypeScript verifier client for Ankr's verifiable RPC sidecar
-(`verifiable-rpc-sidecar`). Verifies JSON-RPC responses signed with ML-DSA-87
-(Module-Lattice-Based Digital Signature Algorithm, FIPS 204) and
-fetches version 2 TDX attestation quotes from the sidecar. Pairs with sidecar `v0.6.0`
+(`verifiable-rpc-sidecar`). Verifies JSON-RPC responses signed with the
+Module-Lattice-Based Digital Signature Algorithm (ML-DSA), parameter set ML-DSA-87, and
+fetches version 2 Intel Trust Domain Extensions (TDX) attestation quotes from the sidecar. Pairs with sidecar `v0.6.0`
 wire contract — string chain id hashed into a 104-byte pre-image; the signature
 covers the content-DECODED body, so it verifies on either transport encoding
 (gzip or identity). Ankr Confidential RPC mode also encrypts every request and
@@ -129,8 +129,9 @@ variables set.
   after its signature verifies.
 - Pairs with `verifiable-rpc-sidecar` `v0.6.0`. Wire contract = the 104-byte
   canonical pre-image (`sha256(utf8(chain_id))` ‖ `sha256(req)` ‖ `sha256(resp)`
-  ‖ `timestamp_ms` u64 LE) signed with ML-DSA-87 + `vRPC-Signature-MLDSA` /
-  `vRPC-Pubkey-MLDSA` (SHA-256, Secure Hash Algorithm 2, of the key) / `vRPC-Timestamp` headers +
+  ‖ `timestamp_ms` u64 little-endian) signed with ML-DSA-87 + `vRPC-Signature-MLDSA` /
+  `vRPC-Pubkey-MLDSA` (the key's hash under the Secure Hash Algorithm (SHA), SHA-256) /
+  `vRPC-Timestamp` headers +
   `/attestation?nonce=<hex>&v=2` JSON shape (ML-DSA-87 `pubkey`, X-Wing
   `encryptionPubkey`, `reportDataVersion: 2`). The Ed25519 `vRPC-Signature` /
   `vRPC-Pubkey` are ignored. Version gate: SDK `>=0.5.0` requires sidecar `>=0.6.0`.
