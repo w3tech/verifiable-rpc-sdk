@@ -1,17 +1,17 @@
 # verifiable-rpc-sdk
 
 TypeScript verifier client for Ankr's verifiable RPC sidecar
-(`verifiable-rpc-sidecar`). Verifies Ed25519-signed JSON-RPC responses and
-fetches TDX attestation quotes from the sidecar. Pairs with sidecar `v0.5.0`
+(`verifiable-rpc-sidecar`). Verifies ML-DSA-87-signed JSON-RPC responses and
+fetches version 2 TDX attestation quotes from the sidecar. Pairs with sidecar `v0.6.0`
 wire contract — string chain id hashed into a 104-byte pre-image; the signature
 covers the content-DECODED body, so it verifies on either transport encoding
 (gzip or identity). Ankr Confidential RPC mode also encrypts every request and
-answer to one attested node. ECMAScript modules (ESM) only, vitest-tested,
+answer to one attested node with X-Wing. ECMAScript modules (ESM) only, vitest-tested,
 chain-agnostic.
 
-**Version gate:** SDK `>=0.3.0` requires sidecar `>=0.5.0` (string chain id,
-104-byte pre-image). Older sidecars sign the legacy format and verification
-fails closed. Ankr Confidential RPC mode requires sidecar `>=0.5.2`.
+**Version gate:** SDK `>=0.5.0` requires sidecar `>=0.6.0` (ML-DSA-87 signatures,
+`/attestation?v=2`, X-Wing). Against an older sidecar verification fails closed;
+nodes older than 0.6.0 need SDK 0.4.x.
 
 ## Commands
 
@@ -57,7 +57,7 @@ No git hook enforces the pre-push gate.
 End-to-end tests under `packages/core/tests/integration/` spawn a real sidecar binary backed
 by Phala's dstack simulator and an in-process mock JSON-RPC upstream. They
 prove the SDK matches the live wire contract — the unit tests pin the crypto
-with real Ed25519 keys; the integration tests pin the bytes that flow over the
+with real ML-DSA-87 and X-Wing keys; the integration tests pin the bytes that flow over the
 network. The two suites complement each other and intentionally do not overlap.
 The Ankr Confidential RPC suites (`packages/core/tests/integration/confidential.test.ts`,
 `packages/ethers/test/integration/confidential.test.ts`,
@@ -126,12 +126,13 @@ variables set.
   batching, no method-specific decoders. Ankr Confidential RPC mode seals each
   request to the attested node (Oblivious HTTP + Binary HTTP) and opens the answer
   after its signature verifies.
-- Pairs with `verifiable-rpc-sidecar` `v0.5.0`. Wire contract = the 104-byte
+- Pairs with `verifiable-rpc-sidecar` `v0.6.0`. Wire contract = the 104-byte
   canonical pre-image (`sha256(utf8(chain_id))` ‖ `sha256(req)` ‖ `sha256(resp)`
-  ‖ `timestamp_ms` u64 LE) + `vRPC-Signature` / `vRPC-Timestamp` / `vRPC-Pubkey`
-  headers + `/attestation?nonce=<hex>` JSON shape. Version gate: SDK `>=0.3.0`
-  requires sidecar `>=0.5.0` — older sidecars sign the legacy pre-image and
-  verification fails closed. Ankr Confidential RPC mode requires sidecar `>=0.5.2`.
+  ‖ `timestamp_ms` u64 LE) signed with ML-DSA-87 + `vRPC-Signature-MLDSA` /
+  `vRPC-Pubkey-MLDSA` (SHA-256 of the key) / `vRPC-Timestamp` headers +
+  `/attestation?nonce=<hex>&v=2` JSON shape (ML-DSA-87 `pubkey`, X-Wing
+  `encryptionPubkey`, `reportDataVersion: 2`). The Ed25519 `vRPC-Signature` /
+  `vRPC-Pubkey` are ignored. Version gate: SDK `>=0.5.0` requires sidecar `>=0.6.0`.
 - **Content encoding is not a correctness concern.** The sidecar signs the
   content-decoded body, so a standard auto-decoding `fetch` (which gunzips a
   `content-encoding: gzip` response before `arrayBuffer()`) hashes the same bytes

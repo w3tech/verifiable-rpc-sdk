@@ -43,7 +43,7 @@ async function main() {
       httpStatus: res.status,
       blockNumber: result?.number,
       blockHash: result?.hash,
-      pubkey: res.headers.get("vrpc-pubkey"),
+      pubkeyHash: res.headers.get("vrpc-pubkey-mldsa"),
     });
   } finally {
     if (child.exitCode === null) {

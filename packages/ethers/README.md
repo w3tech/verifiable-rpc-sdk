@@ -1,7 +1,7 @@
 # @w3tech.io/vrpc-ethers
 
 Verifiable RPC drop-in for **ethers v6**. `VrpcProvider` is a `JsonRpcProvider`
-subclass that Ed25519-verifies **every HTTP JSON-RPC response** — over its raw,
+subclass that ML-DSA-87-verifies **every HTTP JSON-RPC response** — over its raw,
 content-decoded bytes, before `JSON.parse` — inside the single `_send`
 chokepoint. Swap one constructor call and every read your app already makes is
 verified, fail-closed, with no other code changes.
@@ -34,8 +34,9 @@ remote attestation. Specifically:
 - **Full TDX remote attestation is NOT performed.** The signing key is *not yet*
   proven to chain to an Intel PCK root, and there is no compose-hash registry
   check (both deferred). `TrustedVerifier` lazily correlates each new response
-  signer against the serving node's attestation pubkey — it does not validate
-  the TDX quote against an Intel PCK root locally.
+  key identifier (`vRPC-Pubkey-MLDSA`) against the serving node's attested
+  ML-DSA-87 key — it does not validate the TDX quote against an Intel PCK root
+  locally.
 - **WebSocket push is NOT verified.** `eth_subscribe` / WS push bypasses the HTTP
   signing chokepoint. Use HTTP polling for anything you need a signature on.
 - **ENS off-chain reads are NOT verified.** CCIP-Read / avatar / IPFS resolution
@@ -71,7 +72,7 @@ const provider = new VrpcProvider(req, 42161); // chainId bound into the signatu
 
 try {
   const balance = await provider.getBalance("0x0000000000000000000000000000000000000000");
-  // balance is verified: it only reaches here AFTER in-_send Ed25519 verification.
+  // balance is verified: it only reaches here AFTER in-_send ML-DSA-87 verification.
   console.log(balance.toString());
 } catch (err) {
   if (err instanceof VerificationError) {
@@ -108,8 +109,8 @@ new VrpcProvider(url: string | FetchRequest, chainId?: number | bigint | string,
   then bound — non-EVM chains pass the exact configured string (e.g. TON's
   global id `"-239"`).
   The chain-id string is hashed into the 104-byte pre-image; version gate: SDK
-  `>=0.3.0` requires sidecar `>=0.5.0` (older sidecars sign the legacy
-  pre-image and verification fails closed).
+  `>=0.5.0` requires sidecar `>=0.6.0` (against an older sidecar verification
+  fails closed; for older nodes use SDK 0.4.x).
   - **Explicit (recommended)** — `new VrpcProvider(url, chainId)`. The
     constructor pins the id as a static network
     (`staticNetwork: true`) so the provider issues **zero** `eth_chainId`
@@ -157,7 +158,7 @@ Spread order is enforced so `staticNetwork` cannot be overridden away.
 > it **cannot be disabled**. Override the
 > internal `hardwareVerifier` option only to point at a self-hosted endpoint, a
 > future local-DCAP verifier, or a no-network test mock. The `report_data →
-> pubkey/nonce` binding check (CHK-A1) runs unconditionally; the compose-hash
+> keys/nonce` binding check (CHK-A1, version 2: ML-DSA-87 + X-Wing keys) runs unconditionally; the compose-hash
 > self-consistency check (CHK-A2) runs best-effort when the node returns both
 > `app_compose` and `compose_hash`. Full local DCAP, RTMR3 event-log replay, an
 > independent compose source, and TCB-status policy are still evolving (see root
@@ -165,9 +166,10 @@ Spread order is enforced so `staticNetwork` cannot be overridden away.
 > local DCAP.
 
 The normal verify routes through `@w3tech.io/vrpc-core`'s `TrustedVerifier`,
-which lazily fetches + correlates the serving node's TDX attestation on an
-**unknown** signing pubkey and **caches** the verified pubkey (configurable TTL,
-default 1h). This is **always-on**: the attestation endpoint is **derived from
+which lazily fetches + correlates the serving node's version 2 TDX attestation
+on an **unknown** `vRPC-Pubkey-MLDSA` and **caches** the attested ML-DSA-87 key
+(configurable TTL, default 1h); the signature is checked with that key after
+the attestation. This is **always-on**: the attestation endpoint is **derived from
 the single URL** you pass (the SDK appends the `/attestation` sub-route), so
 there is **no** `attestationBaseUrl` / `chainSlug`
 to set and no opt-out — verification is fail-closed. The `eth_chainId`
@@ -181,7 +183,7 @@ errors and propagates (fail-closed).
 
 | Field            | Type                         | Default          | Meaning |
 | ---------------- | ---------------------------- | ---------------- | ------- |
-| `pubkeyCacheTtlMs` | `number`                   | `3_600_000` (1h) | Verified-pubkey cache TTL (ms). A second read within TTL reuses the cache and skips the attestation fetch; past TTL the pubkey is re-attested (no stale trust). |
+| `pubkeyCacheTtlMs` | `number`                   | `3_600_000` (1h) | Attested-key cache TTL (ms). A second read within TTL reuses the cache and skips the attestation fetch; past TTL the key is re-attested (no stale trust). |
 | `hardwareVerifier` | `HardwareVerifier`         | Phala cloud verifier (vrpc-core) | Internal/advanced. Overrides the mandatory hardware-signature verifier; it cannot be disabled. |
 | `fetch`            | `typeof fetch`             | global `fetch`   | Carries the attestation GET and the default hardware verifier's call. In Ankr Confidential RPC mode the attestation GET and the sealed requests go through the `FetchRequest`, and through this `fetch` unless it has a `getUrlFunc` of your own. |
 | `logger`           | `Logger`                   | no-op (silent)   | Opt-in debug logger for the verify flow (`createConsoleLogger()` from `@w3tech.io/vrpc-core`). |
@@ -199,7 +201,7 @@ req.setHeader("x-api-key", process.env.ANKR_API_KEY!); // covers both legs (neve
 const provider = new VrpcProvider(req, 42161, {
   pubkeyCacheTtlMs: 3_600_000, // 1h (default)
 });
-// Ordinary reads. The first unknown pubkey triggers one attestation fetch +
+// Ordinary reads. The first unknown key triggers one attestation fetch +
 // hardware verify + cache; subsequent reads within TTL skip the fetch.
 await provider.getBalance("0x0000000000000000000000000000000000000000");
 ```
@@ -293,8 +295,8 @@ throws.
 ## Error handling
 
 - **Tampered or wrong-chain response** → `BadSignature`.
-- **Unsigned response** (missing required `vRPC-*` headers) →
-  `MissingHeader` — broadcast and poll paths are **not** exempt; nothing is
+- **Unsigned response** (missing required `vRPC-*` headers, e.g. no
+  `vRPC-Signature-MLDSA` from a sidecar older than 0.6.0) → `MissingHeader` — broadcast and poll paths are **not** exempt; nothing is
   special-cased around verification.
 - **Stale signed timestamp** → `StaleTimestamp`.
 - **Signed JSON-RPC `{error}`** (e.g. `execution reverted`) → the signature
@@ -335,8 +337,8 @@ try {
   `JSON.parse`; the WS push transport has no such chokepoint.
 - **ENS off-chain reads** (CCIP-Read, avatar, IPFS) are unverified — they leave
   the signed RPC path.
-- The lazy attestation correlation binds the signer to the node's attestation
-  pubkey; it does **not** verify the TDX quote against an Intel PCK root or a
+- The lazy attestation correlation binds the signer to the node's attested
+  ML-DSA-87 key; it does **not** verify the TDX quote against an Intel PCK root or a
   compose-hash registry (deferred).
 
 ## Runnable example

@@ -29,14 +29,14 @@ for RPC; the adapters derive only the `/attestation` sub-route from it.
 
 ## What is and isn't verified
 
-- **Ed25519 response signature** — VERIFIED (every response, fail-closed).
-- **Signing key ↔ TDX enclave correlation** — VERIFIED (attestation pubkey must
-  equal the response signer).
+- **ML-DSA-87 response signature** — VERIFIED (every response, fail-closed).
+- **Signing key ↔ TDX enclave correlation** — VERIFIED (the SHA-256 of the
+  attestation pubkey must equal the response's `vRPC-Pubkey-MLDSA`).
 - **TDX DCAP quote verdict** — VERIFIED by default. The SDK runs an always-on
   hardware verifier (`createCloudVerifier`, the Phala cloud verifier, wired by
   default), which asserts the DCAP verdict
   (`quote.verified === true`) and binds the quote to the response signer
-  (`report_data == pubkey‖nonce`). Fail-closed: a rejected quote is
+  (`report_data == sha256("vRPC-REPORTDATA-v2" ‖ ML-DSA-87 key ‖ X-Wing key) ‖ nonce`). Fail-closed: a rejected quote is
   `AttestationFailed` (`chkId` `CHK-P1`), a verifier outage is
   `AttestationUnavailable` (reason `verifier`). Point it at a self-hosted
   endpoint to avoid the public Phala egress.
