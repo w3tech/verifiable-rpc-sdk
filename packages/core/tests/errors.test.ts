@@ -15,7 +15,6 @@ import {
   MalformedHeader,
   MissingHeader,
   mayHaveExecuted,
-  PostQuantumSignatureFailed,
   RequestRejected,
   StaleTimestamp,
   TransportFailed,
@@ -33,8 +32,8 @@ describe("errors", () => {
       new MalformedHeader("vRPC-Pubkey", "x", "y"),
       new InvalidChainId("", "empty"),
       new BadSignature({
-        signatureHex: `0x${"00".repeat(64)}`,
-        pubkeyHex: key,
+        pubkeyHash: key,
+        expectedPubkeyHash: key,
         preImageSha256: new Uint8Array(32),
       }),
       new StaleTimestamp({ observedMs: 1n, nowMs: 2n, skewMs: -1n, allowedWindowMs: 1 }),
@@ -42,7 +41,6 @@ describe("errors", () => {
       new AttestationFailed("malformed", "r"),
       new AttestationFailed("check", "d", { chkId: "CHK-1" }),
       new AttestationFailed("report-data-version", "d"),
-      new PostQuantumSignatureFailed("invalid", "d", key),
       new ConfidentialSignerMismatch(key, key),
       new InvalidInnerRequest("path"),
       new ConfidentialDecryptFailed(),
@@ -97,8 +95,8 @@ describe("errors", () => {
     expect(malformed instanceof MalformedHeader).toBe(true);
 
     const bad = new BadSignature({
-      signatureHex: `0x${"00".repeat(64)}`,
-      pubkeyHex: `0x${"00".repeat(32)}`,
+      pubkeyHash: `0x${"00".repeat(32)}`,
+      expectedPubkeyHash: `0x${"00".repeat(32)}`,
       preImageSha256: new Uint8Array(32),
     });
     expect(bad instanceof Error).toBe(true);
@@ -164,13 +162,16 @@ describe("errors", () => {
 
   test("badSignatureCarriesContext", () => {
     const ctx = {
-      signatureHex: `0x${"ab".repeat(64)}`,
-      pubkeyHex: `0x${"cd".repeat(32)}`,
+      pubkeyHash: `0x${"cd".repeat(32)}`,
+      expectedPubkeyHash: `0x${"cd".repeat(32)}`,
       preImageSha256: new Uint8Array(32).fill(0xef),
     };
     const err = new BadSignature(ctx);
-    expect(err.signatureHex).toBe(ctx.signatureHex);
-    expect(err.pubkeyHex).toBe(ctx.pubkeyHex);
+    expect(err.pubkeyHash).toBe(ctx.pubkeyHash);
+    expect(err.expectedPubkeyHash).toBe(ctx.expectedPubkeyHash);
+    expect(err.message).toContain("ML-DSA-87 signature verification failed");
+    const named = new BadSignature({ ...ctx, expectedPubkeyHash: `0x${"ab".repeat(32)}` });
+    expect(named.message).toContain("does not name the attested key");
     expect(err.preImageSha256.length).toBe(32);
     expect(err.preImageSha256[0]).toBe(0xef);
   });
@@ -269,8 +270,8 @@ describe("errors", () => {
     expect(err instanceof VerificationError).toBe(true);
     expect(err.kind).toBe("ConfidentialSignerMismatch");
     expect(err.name).toBe("ConfidentialSignerMismatch");
-    expect(err.expectedPubkey).toBe(expected);
-    expect(err.actualPubkey).toBe(actual);
+    expect(err.expectedPubkeyHash).toBe(expected);
+    expect(err.actualPubkeyHash).toBe(actual);
   });
 
   test("invalidInnerRequestIsNeitherAVerificationNorAnUnavailableError", () => {

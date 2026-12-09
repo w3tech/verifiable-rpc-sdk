@@ -46,20 +46,20 @@ export type AttestationUnavailableReason = "status" | "transport" | "too-large" 
 export class BadSignature extends VerificationError {
     constructor(ctx: BadSignatureContext);
     // (undocumented)
+    readonly expectedPubkeyHash: string;
+    // (undocumented)
     readonly kind: "BadSignature";
     // (undocumented)
     readonly preImageSha256: Uint8Array;
     // (undocumented)
-    readonly pubkeyHex: string;
-    // (undocumented)
-    readonly signatureHex: string;
+    readonly pubkeyHash: string;
 }
 
 // @public (undocumented)
 export interface BadSignatureContext {
+    expectedPubkeyHash: string;
     preImageSha256: Uint8Array;
-    pubkeyHex: string;
-    signatureHex: string;
+    pubkeyHash: string;
 }
 
 // @public
@@ -86,7 +86,6 @@ export interface ConfidentialClientOptions {
     //
     // (undocumented)
     logger?: Logger | undefined;
-    postQuantum?: boolean | undefined;
     pubkeyCacheTtlMs?: number | undefined;
     replayWindowMs?: number | undefined;
     // (undocumented)
@@ -107,7 +106,7 @@ export interface ConfidentialInfo {
     composeHash: string;
     // (undocumented)
     nodeId: string;
-    pubkey: string;
+    pubkeyHash: string;
 }
 
 // Warning: (ae-forgotten-export) The symbol "InnerResponse" needs to be exported by the entry point confidential.d.ts
@@ -117,11 +116,11 @@ export type ConfidentialResponse = InnerResponse;
 
 // @public
 export class ConfidentialSignerMismatch extends VerificationError {
-    constructor(expectedPubkey: string, actualPubkey: string);
+    constructor(expectedPubkeyHash: string, actualPubkeyHash: string);
     // (undocumented)
-    readonly actualPubkey: string;
+    readonly actualPubkeyHash: string;
     // (undocumented)
-    readonly expectedPubkey: string;
+    readonly expectedPubkeyHash: string;
     // (undocumented)
     readonly kind: "ConfidentialSignerMismatch";
 }
@@ -224,7 +223,7 @@ export function mayHaveExecuted(err: unknown): boolean;
 
 // @public
 export class MissingHeader extends VerificationError {
-    constructor(headerName: string);
+    constructor(headerName: string, hint?: string);
     // (undocumented)
     readonly headerName: string;
     // (undocumented)
@@ -232,7 +231,7 @@ export class MissingHeader extends VerificationError {
 }
 
 // @public (undocumented)
-export type OptionName = "url" | "chainId" | "headers" | "replayWindowMs" | "pubkeyCacheTtlMs" | "confidential" | "postQuantum";
+export type OptionName = "url" | "chainId" | "headers" | "replayWindowMs" | "pubkeyCacheTtlMs" | "confidential";
 
 // @public (undocumented)
 export interface OuterRequest {
@@ -260,22 +259,6 @@ export interface OuterResponse {
     // (undocumented)
     status: number;
 }
-
-// @public
-export class PostQuantumSignatureFailed extends VerificationError {
-    constructor(reason: PostQuantumSignatureFailedReason, detail: string, pubkeyHex: string);
-    // (undocumented)
-    readonly detail: string;
-    // (undocumented)
-    readonly kind: "PostQuantumSignatureFailed";
-    // (undocumented)
-    readonly pubkeyHex: string;
-    // (undocumented)
-    readonly reason: PostQuantumSignatureFailedReason;
-}
-
-// @public (undocumented)
-export type PostQuantumSignatureFailedReason = "missing" | "malformed" | "invalid";
 
 // @public
 export class RequestRejected extends UnavailableError {
@@ -358,7 +341,7 @@ export abstract class VerificationError extends VrpcError {
 }
 
 // @public (undocumented)
-export type VerificationErrorKind = "MissingHeader" | "MalformedHeader" | "InvalidChainId" | "BadSignature" | "StaleTimestamp" | "InvalidNonce" | "AttestationFailed" | "ConfidentialSignerMismatch" | "ConfidentialDecryptFailed" | "MalformedConfidentialResponse" | "PostQuantumSignatureFailed";
+export type VerificationErrorKind = "MissingHeader" | "MalformedHeader" | "InvalidChainId" | "BadSignature" | "StaleTimestamp" | "InvalidNonce" | "AttestationFailed" | "ConfidentialSignerMismatch" | "ConfidentialDecryptFailed" | "MalformedConfidentialResponse";
 
 // @public
 export abstract class VrpcError extends Error {

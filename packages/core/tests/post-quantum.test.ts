@@ -1,471 +1,329 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Web3 Technologies, Inc.
-// Post-quantum mode: the ML-DSA-65 response signature and the version 2 attestation binding,
-// checked against the sidecar's own vector and with keys made here, in open and confidential mode.
+// ML-DSA-87 response signatures and the version 2 attestation that binds the node's ML-DSA-87 and
+// X-Wing keys: the sidecar's own vector, then TrustedVerifier and ConfidentialClient end to end.
 
-import { readFileSync } from "node:fs";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, concatBytes, hexToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import {
   attestationAnswer,
-  attestationStub,
   CHAIN_ID,
   createTestNode,
   isGet,
   jsonRpcCall,
-  mldsaKeyPair,
-  mldsaSignatureBase64,
   mockHardwareVerifier,
   NODE_ID,
-  preImageOf,
+  nodeKeys,
   rejectionOf,
-  reportDataV2Hex,
   signResponse,
-  TEST_PUBKEY_HEX,
+  TEST_PUBKEY_HASH,
   TEST_SEED,
-  toBase64,
-  WIDE_WINDOW,
 } from "@w3tech.io/vrpc-test-support";
-import vector from "@w3tech.io/vrpc-test-support/vectors/sidecar-post-quantum.json";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import vector from "@w3tech.io/vrpc-test-support/vectors/sidecar-mldsa87.json";
+import { describe, expect, test } from "vitest";
 import {
   AttestationFailed,
   BadSignature,
-  PostQuantumSignatureFailed,
-  VerificationError,
+  ConfidentialSignerMismatch,
+  MissingHeader,
 } from "../src/errors";
-import { reportDataV2Binding } from "../src/post-quantum";
-import { buildPreImage } from "../src/preimage";
-import { TrustedVerifier, type TrustedVerifierOptions } from "../src/trusted-verifier";
+import { pubkeyHashOf, reportDataV2Binding } from "../src/post-quantum";
+import { TrustedVerifier } from "../src/trusted-verifier";
+import { verifyResponse } from "../src/verify";
 import { clientFor } from "./support/confidential";
 
-// verifiable-rpc-sidecar branch SHARK-4498/vrpc-ml-dsa, generated from its unit-test seed.
-const VECTOR_SHA256 = "b6dfeee5c386fb0f41fd46c250fe54f8c4f561778f670254249dc927e8650065";
-const VECTOR_FILE = new URL(
-  import.meta.resolve("@w3tech.io/vrpc-test-support/vectors/sidecar-post-quantum.json"),
-);
-const HEADER = "vRPC-Signature-MLDSA65";
 const ATTESTATION_URL = "https://rpc.example/eth_vrpc/attestation";
-const OPT_OUT = "set postQuantum: false (vrpc-proxy: --no-post-quantum)";
 const utf8 = new TextEncoder();
 const REQUEST = utf8.encode('{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}');
 const RESPONSE = utf8.encode('{"jsonrpc":"2.0","id":1,"result":"0x12345"}');
 const OTHER_SEED = new Uint8Array(32).fill(9);
 
-function verifierWith(
-  stub: ReturnType<typeof attestationStub>,
-  overrides: Partial<TrustedVerifierOptions> = {},
-) {
+type Patch = Record<string, unknown> | ((url: string) => Response);
+
+/** fetch serving `/attestation` for `seed`, recording each URL; `patch` changes the answer. */
+function attestationFetch(seed = TEST_SEED, patch?: Patch) {
+  const urls: string[] = [];
+  const state = { seed, patch };
+  const fetch = (async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    urls.push(url);
+    if (typeof state.patch === "function") return state.patch(url);
+    return attestationAnswer(url, { seed: state.seed, patch: state.patch });
+  }) as typeof globalThis.fetch;
+  return { fetch, urls, state };
+}
+
+function verifierFor(fetch: typeof globalThis.fetch) {
   return new TrustedVerifier({
     chainId: CHAIN_ID,
     attestationUrl: ATTESTATION_URL,
-    fetch: stub.fetch,
+    fetch,
     hardwareVerifier: mockHardwareVerifier(),
-    ...overrides,
   });
 }
 
-/** `signResponse` headers with the ML-DSA-65 header replaced, or removed when `value` is null. */
-function withSignature(value: string | null, response = RESPONSE): Record<string, string> {
-  const { [HEADER]: _drop, ...headers } = signResponse(CHAIN_ID, REQUEST, response);
-  return value === null ? headers : { ...headers, [HEADER]: value };
+function signed(seed = TEST_SEED, response = RESPONSE) {
+  return signResponse(CHAIN_ID, REQUEST, response, { seed });
 }
 
-/** The pre-image the Ed25519 signature in `headers` covers. */
-function preImageFor(headers: Record<string, string>, response = RESPONSE): Uint8Array {
-  return preImageOf(CHAIN_ID, REQUEST, response, BigInt(headers["vRPC-Timestamp"] ?? "0"));
-}
-
-async function failure(promise: Promise<unknown>, reason: string): Promise<Error> {
-  const err = await rejectionOf(promise);
-  expect(err).toBeInstanceOf(PostQuantumSignatureFailed);
-  expect(err).toBeInstanceOf(VerificationError);
-  expect(err).toMatchObject({ kind: "PostQuantumSignatureFailed", reason });
-  return err as Error;
-}
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
-
-describe("the sidecar's post-quantum vector", () => {
-  test("the vendored file is byte-identical to the sidecar's output", () => {
-    expect(bytesToHex(sha256(readFileSync(VECTOR_FILE)))).toBe(VECTOR_SHA256);
-  });
-
-  test("the pre-image and the version 1 and 2 report data match the SDK's", () => {
-    const preImage = buildPreImage(
-      vector.chainId,
-      utf8.encode(vector.requestBody),
-      utf8.encode(vector.responseBody),
-      BigInt(vector.timestampMs),
-    );
-    expect(bytesToHex(preImage)).toBe(vector.preImage);
-    const binding = reportDataV2Binding(
-      vector.ed25519Pubkey,
-      hexToBytes(vector.mldsaPubkey.slice(2)),
-    );
-    expect(`${binding.slice(2)}${vector.nonce}`).toBe(vector.reportDataV2);
-    expect(`${vector.ed25519Pubkey.slice(2)}${vector.nonce}`).toBe(vector.reportDataV1);
-  });
-
-  // The vector's nonce is fixed: the attestation runs with it, so CHK-A1 compares the vector's
-  // report data with the binding the SDK computes.
-  function vectorVerifier() {
-    vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation(
-      <T extends ArrayBufferView>(array: T) => {
-        new Uint8Array(array.buffer, array.byteOffset, array.byteLength).set(
-          hexToBytes(vector.nonce),
-        );
-        return array;
-      },
-    );
-    const urls: string[] = [];
-    const fetch = (async (url: string) => {
-      urls.push(url);
-      return Response.json({
-        quote: { quote: "00", event_log: "00", report_data: vector.reportDataV2, vm_config: "" },
-        pubkey: vector.ed25519Pubkey,
-        composeHash: "deadbeef",
-        mldsaPubkey: vector.mldsaPubkey,
-        reportDataVersion: 2,
-      });
-    }) as typeof globalThis.fetch;
-    const hardwareVerifier = mockHardwareVerifier();
-    const verifyHardware = vi.spyOn(hardwareVerifier, "verifyHardware");
-    const verifier = new TrustedVerifier({
-      chainId: vector.chainId,
-      attestationUrl: ATTESTATION_URL,
-      replayWindowMs: WIDE_WINDOW,
-      fetch,
-      hardwareVerifier,
+describe("the sidecar's ML-DSA-87 vector", () => {
+  const seed = hexToBytes(vector.seed);
+  const keys = nodeKeys(seed);
+  const headers = {
+    "vRPC-Signature-MLDSA": vector.signature_base64,
+    "vRPC-Pubkey-MLDSA": `0x${vector.pubkey_sha256}`,
+    "vRPC-Timestamp": String(vector.timestamp_ms),
+  };
+  const verify = (h: Record<string, string>) =>
+    verifyResponse(utf8.encode(vector.request), utf8.encode(vector.response), h, {
+      chainId: vector.chain_id,
+      pubkey: keys.mldsa.publicKey,
+      nowMs: BigInt(vector.timestamp_ms),
     });
-    return { verifier, urls, verifyHardware };
-  }
 
-  const headers = (mldsa = vector.mldsaSignatureB64) => ({
-    "vRPC-Signature": vector.ed25519Signature,
-    "vRPC-Timestamp": String(vector.timestampMs),
-    "vRPC-Pubkey": vector.ed25519Pubkey,
-    [HEADER]: mldsa,
+  test("the key derived from the seed is the sidecar's", () => {
+    expect(vector.key_info).toBe("vRPC ML-DSA-87 signing key v1");
+    expect(keys.mldsa.publicKey.length).toBe(2592);
+    expect(bytesToHex(sha256(keys.mldsa.publicKey))).toBe(vector.pubkey_sha256);
+    expect(pubkeyHashOf(keys.mldsa.publicKey)).toBe(keys.pubkeyHash);
   });
 
-  test("a response built from it verifies through TrustedVerifier, attestation included", async () => {
-    const { verifier, urls, verifyHardware } = vectorVerifier();
-    const response = utf8.encode(vector.responseBody);
-    const pair = await verifier.verify(utf8.encode(vector.requestBody), response, headers());
-
-    expect(pair.responseBytes).toBe(response);
-    expect(pair.verification.pubkeyHex).toBe(vector.ed25519Pubkey);
-    expect(urls).toEqual([`${ATTESTATION_URL}?nonce=${vector.nonce}&v=2`]);
-    expect(verifyHardware).toHaveBeenCalledWith(
-      expect.objectContaining({ reportData: vector.reportDataV2 }),
-      expect.objectContaining({
-        binding: {
-          expectedPubkey: `0x${vector.reportDataV2.slice(0, 64)}`,
-          expectedNonce: vector.nonce,
-        },
-      }),
-    );
+  test("the sidecar's signature verifies", async () => {
+    expect(vector.signature_base64.length).toBe(6172);
+    const signature = Uint8Array.from(atob(vector.signature_base64), (c) => c.charCodeAt(0));
+    expect(bytesToHex(sha256(signature))).toBe(vector.signature_sha256);
+    const pair = await verify(headers);
+    expect(pair.verification.pubkeyHash).toBe(`0x${vector.pubkey_sha256}`);
   });
 
-  test("one flipped bit in its ML-DSA-65 signature fails as invalid", async () => {
-    const { verifier } = vectorVerifier();
-    const signature = Uint8Array.from(atob(vector.mldsaSignatureB64), (c) => c.charCodeAt(0));
-    signature[100] = (signature[100] ?? 0) ^ 1;
-    await failure(
-      verifier.verify(
-        utf8.encode(vector.requestBody),
-        utf8.encode(vector.responseBody),
-        headers(toBase64(signature)),
-      ),
-      "invalid",
+  test("the SDK's test signer reproduces it byte for byte", () => {
+    const ours = signResponse(
+      vector.chain_id,
+      utf8.encode(vector.request),
+      utf8.encode(vector.response),
+      { seed, timestampMs: vector.timestamp_ms },
     );
+    expect(ours["vRPC-Signature-MLDSA"]).toBe(vector.signature_base64);
+    expect(ours["vRPC-Pubkey-MLDSA"]).toBe(`0x${vector.pubkey_sha256}`);
+  });
+
+  test("one flipped bit in the signature fails", async () => {
+    const signature = Uint8Array.from(atob(vector.signature_base64), (c) => c.charCodeAt(0));
+    signature[100] = (signature[100] ?? 0) ^ 0x01;
+    let binary = "";
+    for (const byte of signature) binary += String.fromCharCode(byte);
+    await expect(
+      verify({ ...headers, "vRPC-Signature-MLDSA": btoa(binary) }),
+    ).rejects.toBeInstanceOf(BadSignature);
   });
 });
 
-describe("TrustedVerifier with postQuantum on (the default)", () => {
-  test("a hybrid-signed response verifies after a version 2 attestation", async () => {
-    const stub = attestationStub();
-    const verifier = verifierWith(stub);
-    const pair = await verifier.verify(
-      REQUEST,
-      RESPONSE,
-      signResponse(CHAIN_ID, REQUEST, RESPONSE),
-    );
-
-    expect(pair.verification.pubkeyHex).toBe(TEST_PUBKEY_HEX);
-    expect(stub.urls).toHaveLength(1);
-    expect(new URL(stub.urls[0] ?? "").searchParams.get("v")).toBe("2");
+describe("TrustedVerifier", () => {
+  test("attests with a fresh nonce and v=2, then verifies the ML-DSA-87 signature", async () => {
+    const att = attestationFetch();
+    const pair = await verifierFor(att.fetch).verify(REQUEST, RESPONSE, signed());
+    expect(pair.verification.pubkeyHash).toBe(TEST_PUBKEY_HASH);
+    expect(att.urls).toHaveLength(1);
+    const url = new URL(att.urls[0] ?? "");
+    expect(url.searchParams.get("v")).toBe("2");
+    expect(url.searchParams.get("nonce")).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  test("each cached response is still checked against the attested ML-DSA-65 key", async () => {
-    const stub = attestationStub();
-    const verifier = verifierWith(stub);
-    await verifier.verify(REQUEST, RESPONSE, signResponse(CHAIN_ID, REQUEST, RESPONSE));
-    const headers = withSignature(null);
-    const forged = mldsaSignatureBase64(preImageFor(headers), OTHER_SEED);
-
-    await failure(verifier.verify(REQUEST, RESPONSE, { ...headers, [HEADER]: forged }), "invalid");
-    expect(stub.urls).toHaveLength(1);
+  test("a cached key is selected by vRPC-Pubkey-MLDSA and still checks every signature", async () => {
+    const att = attestationFetch();
+    const verifier = verifierFor(att.fetch);
+    await verifier.verify(REQUEST, RESPONSE, signed());
+    await verifier.verify(REQUEST, RESPONSE, signed());
+    expect(att.urls).toHaveLength(1);
+    const other = utf8.encode('{"jsonrpc":"2.0","id":1,"result":"0x2"}');
+    await expect(verifier.verify(REQUEST, other, signed())).rejects.toBeInstanceOf(BadSignature);
+    expect(att.urls).toHaveLength(1);
   });
 
-  test("a flipped byte in the body fails the Ed25519 check first", async () => {
-    const stub = attestationStub();
-    const body = RESPONSE.slice();
-    const at = body.length - 3;
-    body[at] = (body[at] ?? 0) ^ 1;
-    const err = await rejectionOf(
-      verifierWith(stub).verify(REQUEST, body, signResponse(CHAIN_ID, REQUEST, RESPONSE)),
-    );
-    expect(err).toBeInstanceOf(BadSignature);
-    expect(stub.urls).toHaveLength(0);
+  test("an unknown key identifier attests again, each nonce fresh", async () => {
+    const att = attestationFetch();
+    const verifier = verifierFor(att.fetch);
+    await verifier.verify(REQUEST, RESPONSE, signed());
+    att.state.seed = OTHER_SEED;
+    const pair = await verifier.verify(REQUEST, RESPONSE, signed(OTHER_SEED));
+    expect(pair.verification.pubkeyHash).toBe(nodeKeys(OTHER_SEED).pubkeyHash);
+    expect(att.urls).toHaveLength(2);
+    const nonces = att.urls.map((u) => new URL(u).searchParams.get("nonce"));
+    expect(nonces[0]).not.toBe(nonces[1]);
   });
 
-  test("an ML-DSA-65 signature over another body fails as invalid", async () => {
-    const other = utf8.encode('{"jsonrpc":"2.0","id":1,"result":"0x54321"}');
-    const otherHeaders = signResponse(CHAIN_ID, REQUEST, other);
-    const headers = {
-      ...signResponse(CHAIN_ID, REQUEST, RESPONSE, {
-        timestampMs: BigInt(otherHeaders["vRPC-Timestamp"] ?? "0"),
-      }),
-      [HEADER]: otherHeaders[HEADER] ?? "",
-    };
-    const err = await failure(
-      verifierWith(attestationStub()).verify(REQUEST, RESPONSE, headers),
-      "invalid",
-    );
-    expect(err).toMatchObject({ pubkeyHex: TEST_PUBKEY_HEX });
+  test("an attested key whose SHA-256 is not vRPC-Pubkey-MLDSA is not trusted or cached", async () => {
+    const att = attestationFetch(OTHER_SEED);
+    const verifier = verifierFor(att.fetch);
+    const err = await rejectionOf(verifier.verify(REQUEST, RESPONSE, signed()));
+    expect(err).toBeInstanceOf(AttestationFailed);
+    expect(err).toMatchObject({ reason: "pubkey-mismatch" });
+    await rejectionOf(verifier.verify(REQUEST, RESPONSE, signed()));
+    expect(att.urls).toHaveLength(2);
   });
 
-  test("a signature by another ML-DSA-65 key fails as invalid", async () => {
-    const stub = attestationStub();
-    const headers = withSignature(null);
-    const forged = mldsaSignatureBase64(preImageFor(headers), OTHER_SEED);
-    await failure(
-      verifierWith(stub).verify(REQUEST, RESPONSE, { ...headers, [HEADER]: forged }),
-      "invalid",
-    );
-    expect(stub.urls).toHaveLength(1);
+  test("a response without vRPC-Signature-MLDSA fails before any attestation", async () => {
+    const att = attestationFetch();
+    const headers = signResponse(CHAIN_ID, REQUEST, RESPONSE, { mldsa: false });
+    const err = await rejectionOf(verifierFor(att.fetch).verify(REQUEST, RESPONSE, headers));
+    expect(err).toBeInstanceOf(MissingHeader);
+    expect((err as Error).message).toContain("sidecar older than 0.6.0");
+    expect(att.urls).toHaveLength(0);
   });
 
-  test("a missing header fails before any attestation and names the opt-out", async () => {
-    const stub = attestationStub();
-    const err = await failure(
-      verifierWith(stub).verify(REQUEST, RESPONSE, withSignature(null)),
-      "missing",
-    );
-    expect(err.message).toContain(HEADER);
-    expect(err.message).toContain(OPT_OUT);
-    expect(stub.urls).toHaveLength(0);
+  test("a wrong body fails after the attestation and leaves the key cached", async () => {
+    const att = attestationFetch();
+    const verifier = verifierFor(att.fetch);
+    const tampered = utf8.encode('{"jsonrpc":"2.0","id":1,"result":"0x12346"}');
+    await expect(verifier.verify(REQUEST, tampered, signed())).rejects.toBeInstanceOf(BadSignature);
+    await verifier.verify(REQUEST, RESPONSE, signed());
+    expect(att.urls).toHaveLength(1);
   });
 
-  test.each([
-    ["not base64", "!".repeat(4412), "is not standard base64"],
-    ["unpadded base64", `${"QUJD".repeat(1102)}QUI`, "is not standard base64"],
-    ["3308 bytes", toBase64(new Uint8Array(3308)), "decodes to 3308 bytes, expected 3309"],
-    ["3310 bytes", toBase64(new Uint8Array(3310)), "decodes to 3310 bytes, expected 3309"],
-    [
-      "a repeated header",
-      `${toBase64(new Uint8Array(3309))}, ${toBase64(new Uint8Array(3309))}`,
-      "is not standard base64",
-    ],
-    ["an empty value", "", "decodes to 0 bytes, expected 3309"],
-  ])("%s is malformed", async (_name, value, detail) => {
-    const stub = attestationStub();
-    const err = await failure(
-      verifierWith(stub).verify(REQUEST, RESPONSE, withSignature(value)),
-      "malformed",
+  test("a version 1 answer to a version 2 request fails as report-data-version", async () => {
+    const att = attestationFetch(TEST_SEED, (url) =>
+      attestationAnswer(url, { reportDataVersion: 1 }),
     );
-    expect((err as PostQuantumSignatureFailed).detail).toContain(detail);
-    expect(stub.urls).toHaveLength(0);
-  });
-
-  test("3309 zero bytes are well-formed and fail as invalid", async () => {
-    await failure(
-      verifierWith(attestationStub()).verify(
-        REQUEST,
-        RESPONSE,
-        withSignature(toBase64(new Uint8Array(3309))),
-      ),
-      "invalid",
-    );
-  });
-
-  test.each([
-    [
-      "a sidecar without ML-DSA-65 support",
-      { legacy: true },
-      "the answer has no reportDataVersion",
-    ],
-    [
-      "a version 1 answer",
-      { reportDataVersion: 1 as const },
-      "expected reportDataVersion 2, got 1",
-    ],
-  ])("%s fails the attestation and is not cached", async (_name, answer, detail) => {
-    const stub = attestationStub();
-    const fetch = (async (url: string) => {
-      stub.urls.push(url);
-      return attestationAnswer(url, answer);
-    }) as typeof globalThis.fetch;
-    const verifier = verifierWith(stub, { fetch });
-    const err = await rejectionOf(
-      verifier.verify(REQUEST, RESPONSE, signResponse(CHAIN_ID, REQUEST, RESPONSE)),
-    );
+    const err = await rejectionOf(verifierFor(att.fetch).verify(REQUEST, RESPONSE, signed()));
     expect(err).toBeInstanceOf(AttestationFailed);
     expect(err).toMatchObject({ reason: "report-data-version" });
-    expect((err as AttestationFailed).detail).toContain(detail);
-    expect((err as Error).message).toContain(OPT_OUT);
-
-    await rejectionOf(
-      verifier.verify(REQUEST, RESPONSE, signResponse(CHAIN_ID, REQUEST, RESPONSE)),
-    );
-    expect(stub.urls).toHaveLength(2);
+    expect((err as Error).message).toContain("sidecar older than 0.6.0");
+    expect((err as Error).message).not.toMatch(/postQuantum|disable/i);
   });
 
-  test("report data bound to the Ed25519 key alone fails CHK-A1", async () => {
-    const fetch = (async (url: string) => {
-      const nonce = new URL(url).searchParams.get("nonce") ?? "";
-      const keys = mldsaKeyPair(TEST_SEED);
-      return Response.json({
-        quote: {
-          quote: "00",
-          event_log: "00",
-          report_data: `${TEST_PUBKEY_HEX.slice(2)}${nonce}`,
-          vm_config: "",
-        },
-        pubkey: TEST_PUBKEY_HEX,
-        composeHash: "deadbeef",
-        mldsaPubkey: `0x${bytesToHex(keys.publicKey)}`,
-        reportDataVersion: 2,
-      });
-    }) as typeof globalThis.fetch;
-    const err = await rejectionOf(
-      verifierWith(attestationStub(), { fetch }).verify(
-        REQUEST,
-        RESPONSE,
-        signResponse(CHAIN_ID, REQUEST, RESPONSE),
-      ),
-    );
+  test.each([
+    {
+      label: "reportDataVersion 1 with v2 keys",
+      patch: { reportDataVersion: 1 },
+      reason: "report-data-version",
+    },
+    {
+      label: 'reportDataVersion "2"',
+      patch: { reportDataVersion: "2" },
+      reason: "report-data-version",
+    },
+    {
+      label: "an Ed25519-size pubkey",
+      patch: { pubkey: `0x${"ab".repeat(32)}` },
+      reason: "malformed",
+    },
+    {
+      label: "an ML-DSA-65-size pubkey",
+      patch: { pubkey: `0x${"ab".repeat(1952)}` },
+      reason: "malformed",
+    },
+    {
+      label: "an X25519-size encryptionPubkey",
+      patch: { encryptionPubkey: `0x${"ab".repeat(32)}` },
+      reason: "malformed",
+    },
+    { label: "no encryptionPubkey", patch: { encryptionPubkey: undefined }, reason: "malformed" },
+    { label: "a pubkey without 0x", patch: { pubkey: "ab".repeat(2592) }, reason: "malformed" },
+  ])("an answer with $label fails as $reason", async ({ patch, reason }) => {
+    const att = attestationFetch(TEST_SEED, patch);
+    const err = await rejectionOf(verifierFor(att.fetch).verify(REQUEST, RESPONSE, signed()));
+    expect(err).toBeInstanceOf(AttestationFailed);
+    expect(err).toMatchObject({ reason });
+  });
+
+  test("report data that binds another X-Wing key fails CHK-A1", async () => {
+    const otherXwing = `0x${bytesToHex(nodeKeys(OTHER_SEED).xwing.publicKey)}`;
+    const att = attestationFetch(TEST_SEED, { encryptionPubkey: otherXwing });
+    const err = await rejectionOf(verifierFor(att.fetch).verify(REQUEST, RESPONSE, signed()));
     expect(err).toBeInstanceOf(AttestationFailed);
     expect(err).toMatchObject({ reason: "check", chkId: "CHK-A1" });
   });
 
+  test("report data bound to the Ed25519 key alone fails CHK-A1", async () => {
+    const att = attestationFetch(TEST_SEED, (url) => {
+      const nonce = new URL(url).searchParams.get("nonce") ?? "";
+      const reportData = `${bytesToHex(nodeKeys(TEST_SEED).ed25519Pubkey)}${nonce}`;
+      return attestationAnswer(url, {
+        patch: { quote: { quote: "00", event_log: "00", report_data: reportData, vm_config: "" } },
+      });
+    });
+    const err = await rejectionOf(verifierFor(att.fetch).verify(REQUEST, RESPONSE, signed()));
+    expect(err).toMatchObject({ reason: "check", chkId: "CHK-A1" });
+  });
+
   test("the binding is sha256 of the tag and both keys", () => {
-    const { publicKey } = mldsaKeyPair(TEST_SEED);
+    const keys = nodeKeys(TEST_SEED);
+    const tag = utf8.encode("vRPC-REPORTDATA-v2");
     const expected = sha256(
-      concatBytes(
-        utf8.encode("vRPC-REPORTDATA-v2"),
-        hexToBytes(TEST_PUBKEY_HEX.slice(2)),
-        publicKey,
-      ),
+      new Uint8Array([...tag, ...keys.mldsa.publicKey, ...keys.xwing.publicKey]),
     );
-    expect(reportDataV2Binding(TEST_PUBKEY_HEX, publicKey)).toBe(`0x${bytesToHex(expected)}`);
-    expect(reportDataV2Hex(TEST_PUBKEY_HEX, publicKey)).toBe(bytesToHex(expected));
+    expect(reportDataV2Binding(keys.mldsa.publicKey, keys.xwing.publicKey)).toBe(
+      `0x${bytesToHex(expected)}`,
+    );
   });
 });
 
-describe("TrustedVerifier with postQuantum false", () => {
-  test.each([
-    ["no header", null],
-    ["a garbage header", "garbage"],
-    ["a signature by another key", "other"],
-  ])("ignores %s and attests the Ed25519 key with version 1", async (_name, value) => {
-    const stub = attestationStub();
-    stub.legacy = true;
-    const headers = withSignature(null);
-    const header =
-      value === "other" ? mldsaSignatureBase64(preImageFor(headers), OTHER_SEED) : value;
-    const verifier = verifierWith(stub, { postQuantum: false });
-    const pair = await verifier.verify(
-      REQUEST,
-      RESPONSE,
-      header === null ? headers : { ...headers, [HEADER]: header },
-    );
-    expect(pair.verification.pubkeyHex).toBe(TEST_PUBKEY_HEX);
-    expect(stub.urls).toHaveLength(1);
-    expect(new URL(stub.urls[0] ?? "").searchParams.has("v")).toBe(false);
-  });
-
-  test("a sidecar with ML-DSA-65 support is attested with version 1 and its new fields ignored", async () => {
-    const stub = attestationStub();
-    const verifier = verifierWith(stub, { postQuantum: false });
-    await verifier.verify(REQUEST, RESPONSE, signResponse(CHAIN_ID, REQUEST, RESPONSE));
-    expect(stub.urls[0]).toMatch(/\/attestation\?nonce=[0-9a-f]{64}$/);
-  });
-});
-
-describe("ConfidentialClient post-quantum", () => {
-  test("on by default: attests with version 2 and opens hybrid-signed answers", async () => {
+describe("ConfidentialClient", () => {
+  test("attests with v=2 and opens answers sealed to the X-Wing key", async () => {
     const node = createTestNode();
     const client = clientFor(node.transport);
     const response = await client.request(jsonRpcCall());
-
     expect(response.status).toBe(200);
     const get = node.requests.find(isGet);
     expect(new URL(get?.url ?? "").searchParams.get("v")).toBe("2");
+    expect(client.getConfidentialInfo()).toMatchObject({
+      nodeId: NODE_ID,
+      pubkeyHash: node.pubkeyHash,
+    });
   });
 
-  test("an answer without the header is not opened and drops the pin", async () => {
+  test("a node older than 0.6.0 fails the attestation", async () => {
+    const node = createTestNode({ legacy: true });
+    const err = await rejectionOf(clientFor(node.transport).ready());
+    expect(err).toBeInstanceOf(AttestationFailed);
+    expect(err).toMatchObject({ reason: "report-data-version" });
+  });
+
+  test("an answer without vRPC-Signature-MLDSA is not opened and drops the pin", async () => {
     const node = createTestNode();
     const client = clientFor(node.transport);
     await client.ready();
     node.setConfidential(async (context) => {
       const answer = await context.normal();
-      const { [HEADER]: _drop, ...headers } = answer.headers;
+      const { "vRPC-Signature-MLDSA": _drop, ...headers } = answer.headers;
       return { ...answer, headers };
     });
-    const err = await failure(client.request(jsonRpcCall()), "missing");
-    expect(err.message).toContain(OPT_OUT);
+    const err = await rejectionOf(client.request(jsonRpcCall()));
+    expect(err).toBeInstanceOf(MissingHeader);
     expect(client.getConfidentialInfo()).toBeUndefined();
   });
 
-  test("an answer signed by another ML-DSA-65 key is invalid", async () => {
+  test("an answer naming another key is ConfidentialSignerMismatch", async () => {
     const node = createTestNode();
     const client = clientFor(node.transport);
     node.setConfidential(async (context) => {
       const answer = await context.normal();
-      const preImage = preImageOf(
-        CHAIN_ID,
-        context.request.body ?? new Uint8Array(0),
-        answer.body,
-        BigInt(answer.headers["vRPC-Timestamp"] ?? "0"),
-      );
       return {
         ...answer,
-        headers: { ...answer.headers, [HEADER]: mldsaSignatureBase64(preImage, OTHER_SEED) },
+        headers: { ...answer.headers, ...context.sign(answer.body, { seed: OTHER_SEED }) },
       };
     });
-    await failure(client.request(jsonRpcCall()), "invalid");
+    const err = await rejectionOf(client.request(jsonRpcCall()));
+    expect(err).toBeInstanceOf(ConfidentialSignerMismatch);
+    expect(err).toMatchObject({
+      expectedPubkeyHash: node.pubkeyHash,
+      actualPubkeyHash: nodeKeys(OTHER_SEED).pubkeyHash,
+    });
   });
 
-  test("a node without ML-DSA-65 support fails the attestation, naming the opt-out", async () => {
-    const node = createTestNode({ postQuantum: false });
-    const err = await rejectionOf(clientFor(node.transport).ready());
-    expect(err).toBeInstanceOf(AttestationFailed);
-    expect(err).toMatchObject({ reason: "report-data-version" });
-    expect((err as Error).message).toContain(OPT_OUT);
-  });
-
-  test("postQuantum false talks to a node without ML-DSA-65 support", async () => {
-    const node = createTestNode({ postQuantum: false });
-    const client = clientFor(node.transport, { postQuantum: false });
-    const response = await client.request(jsonRpcCall());
-
-    expect(response.status).toBe(200);
-    const get = node.requests.find(isGet);
-    expect(new URL(get?.url ?? "").searchParams.has("v")).toBe(false);
-    expect(client.getConfidentialInfo()?.nodeId).toBe(NODE_ID);
-  });
-
-  test("postQuantum false ignores the header of a node that sends it", async () => {
+  test("an answer signed by another key under the pinned identifier is BadSignature", async () => {
     const node = createTestNode();
+    const client = clientFor(node.transport);
     node.setConfidential(async (context) => {
       const answer = await context.normal();
-      return { ...answer, headers: { ...answer.headers, [HEADER]: "garbage" } };
+      return {
+        ...answer,
+        headers: {
+          ...answer.headers,
+          ...context.sign(answer.body, { seed: OTHER_SEED, pubkeyHash: node.pubkeyHash }),
+        },
+      };
     });
-    const response = await clientFor(node.transport, { postQuantum: false }).request(jsonRpcCall());
-    expect(response.status).toBe(200);
+    await expect(client.request(jsonRpcCall())).rejects.toBeInstanceOf(BadSignature);
   });
 });

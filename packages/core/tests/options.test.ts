@@ -37,7 +37,6 @@ const badOptions: Bad[] = [
     ),
   ),
   ["confidential", { confidential: "yes" as never }, "confidential", "must be a boolean"],
-  ["postQuantum", { postQuantum: "false" as never }, "postQuantum", "must be a boolean"],
 ];
 
 describe("checkOptions", () => {
@@ -83,7 +82,6 @@ describe("checkOptions", () => {
       replayWindowMs: undefined,
       pubkeyCacheTtlMs: DEFAULT_PUBKEY_CACHE_TTL_MS,
       confidential: false,
-      postQuantum: true,
     });
     expect(
       checkOptions({
@@ -92,7 +90,6 @@ describe("checkOptions", () => {
         replayWindowMs: Number.MAX_SAFE_INTEGER,
         pubkeyCacheTtlMs: 1,
         confidential: true,
-        postQuantum: false,
       }),
     ).toEqual({
       urls: {
@@ -104,7 +101,6 @@ describe("checkOptions", () => {
       replayWindowMs: Number.MAX_SAFE_INTEGER,
       pubkeyCacheTtlMs: 1,
       confidential: true,
-      postQuantum: false,
     });
     expect(DEFAULT_PUBKEY_CACHE_TTL_MS).toBe(3_600_000);
   });

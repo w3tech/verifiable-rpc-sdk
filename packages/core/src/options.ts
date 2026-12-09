@@ -8,7 +8,7 @@ import { InvalidChainId, InvalidOption } from "./errors";
 import { type Logger, safeLogger } from "./logger";
 import { validateChainId } from "./preimage";
 import { type ConfidentialTransport, fetchTransport } from "./transport";
-import type { VerifyResponseOptions } from "./verify";
+import type { SignatureCheckOptions } from "./verify";
 import { deriveVrpcUrls, type VrpcUrls } from "./vrpc-url";
 
 /** Default pubkey-cache TTL: 1 hour in ms. */
@@ -21,7 +21,6 @@ export interface OptionsInput {
   replayWindowMs?: number | undefined;
   pubkeyCacheTtlMs?: number | undefined;
   confidential?: boolean | undefined;
-  postQuantum?: boolean | undefined;
 }
 
 export interface CheckedOptions<T extends OptionsInput = OptionsInput> {
@@ -31,8 +30,6 @@ export interface CheckedOptions<T extends OptionsInput = OptionsInput> {
   replayWindowMs: number | undefined;
   pubkeyCacheTtlMs: number;
   confidential: boolean;
-  /** `true` unless the input is `false`. */
-  postQuantum: boolean;
 }
 
 const MS_REASON = "must be a positive whole number of milliseconds";
@@ -72,16 +69,12 @@ export function checkOptions(
   if (input.confidential !== undefined && typeof input.confidential !== "boolean") {
     throw new InvalidOption("confidential", "must be a boolean");
   }
-  if (input.postQuantum !== undefined && typeof input.postQuantum !== "boolean") {
-    throw new InvalidOption("postQuantum", "must be a boolean");
-  }
   return {
     urls,
     chainId: input.chainId === undefined ? undefined : checkChainId(input.chainId),
     replayWindowMs: input.replayWindowMs,
     pubkeyCacheTtlMs,
     confidential: input.confidential ?? false,
-    postQuantum: input.postQuantum ?? true,
   };
 }
 
@@ -96,7 +89,7 @@ export interface Seams {
   transport: ConfidentialTransport;
   hardwareVerifier: HardwareVerifier;
   logger: Logger | undefined;
-  verifyOptions: VerifyResponseOptions;
+  verifyOptions: SignatureCheckOptions;
 }
 
 /**

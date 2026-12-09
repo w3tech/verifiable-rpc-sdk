@@ -2,11 +2,10 @@
 // Copyright 2026 Web3 Technologies, Inc.
 // In-test node that attests and answers sealed requests with signed, sealed responses.
 
-import { bytesToHex } from "@noble/hashes/utils.js";
 import { attestationBody, requestedVersion } from "./attestation";
 import { CHAIN_ID, NODE_ID, NODE_SEED } from "./fixtures";
 import { createRecipient } from "./recipient";
-import { type SignOptions, signResponse } from "./sign";
+import { nodeKeys, type SignOptions, signResponse } from "./sign";
 
 export interface TestOuterRequest {
   method: string;
@@ -41,10 +40,10 @@ export interface TestNodeOptions {
   nodeId?: string | null;
   upstream?: TestUpstream | undefined;
   /**
-   * `false` answers as a sidecar without ML-DSA-65 support: no `vRPC-Signature-MLDSA65`, no
-   * `mldsaPubkey` or `reportDataVersion`, and `v=2` ignored. Default `true`.
+   * `true` answers as a sidecar older than 0.6.0: Ed25519 signature headers only, and a version 1
+   * attestation whatever `v` asks for. Default `false`.
    */
-  postQuantum?: boolean;
+  legacy?: boolean;
 }
 
 type TestSignOptions = Omit<SignOptions, "nodeId">;
@@ -75,7 +74,8 @@ type AttestationHandler = (
 ) => TestOuterResponse | Promise<TestOuterResponse>;
 
 export interface TestNode {
-  readonly pubkeyHex: string;
+  /** `vRPC-Pubkey-MLDSA` of the node. */
+  readonly pubkeyHash: string;
   readonly requests: TestOuterRequest[];
   attestations(): number;
   transport(request: TestOuterRequest): Promise<TestOuterResponse>;
@@ -127,11 +127,11 @@ export function createTestNode(options: TestNodeOptions = {}): TestNode {
   const seed = options.seed ?? NODE_SEED;
   const chainId = options.chainId ?? CHAIN_ID;
   const recipient = createRecipient(seed);
-  const pubkeyHex = `0x${bytesToHex(recipient.ed25519PublicKey)}`;
+  const { pubkeyHash } = nodeKeys(seed);
   const nodeId = options.nodeId === undefined ? NODE_ID : options.nodeId;
   const nodeIdHeader: Record<string, string> = nodeId === null ? {} : { "vRPC-NodeId": nodeId };
   const upstream = options.upstream ?? defaultUpstream;
-  const postQuantum = options.postQuantum !== false;
+  const legacy = options.legacy === true;
   const requests: TestOuterRequest[] = [];
   let attestationCount = 0;
   let confidential: ConfidentialHandler = (context) => context.normal();
@@ -140,8 +140,7 @@ export function createTestNode(options: TestNodeOptions = {}): TestNode {
   function attestationResponse(nonceHex: string, url: string): TestOuterResponse {
     const body = attestationBody(nonceHex, {
       seed,
-      legacy: !postQuantum,
-      reportDataVersion: requestedVersion(url),
+      reportDataVersion: legacy ? 1 : requestedVersion(url),
     });
     return {
       status: 200,
@@ -158,9 +157,10 @@ export function createTestNode(options: TestNodeOptions = {}): TestNode {
     return signResponse(chainId, requestBody, responseBody, {
       seed: signOptions.seed ?? seed,
       timestampMs: signOptions.timestampMs,
-      pubkeyHex: signOptions.pubkeyHex ?? (signOptions.seed === undefined ? pubkeyHex : undefined),
+      pubkeyHash:
+        signOptions.pubkeyHash ?? (signOptions.seed === undefined ? pubkeyHash : undefined),
       nodeId: nodeId ?? undefined,
-      postQuantum: signOptions.postQuantum ?? postQuantum,
+      mldsa: signOptions.mldsa ?? !legacy,
     });
   }
 
@@ -239,7 +239,7 @@ export function createTestNode(options: TestNodeOptions = {}): TestNode {
   }
 
   return {
-    pubkeyHex,
+    pubkeyHash,
     requests,
     attestations: () => attestationCount,
     transport,

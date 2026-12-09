@@ -103,7 +103,7 @@ d("integration: Ankr Confidential RPC against the sidecar", () => {
 
     const seen = relay.requests().slice(relayBefore);
     expect(seen.map((r) => r.method)).toEqual(["GET", "POST"]);
-    expect(seen[0]?.url).toMatch(/^\/attestation\?nonce=[0-9a-f]{64}$/);
+    expect(seen[0]?.url).toMatch(/^\/attestation\?nonce=[0-9a-f]{64}&v=2$/);
     expect(seen[1]?.url).toBe(`/confidential?node_id=${nodeId}`);
     expect(seen[1]?.headers["content-type"]).toBe("message/ohttp-req");
     expect(upstream.requests().slice(upstreamBefore)).toEqual([

@@ -5,7 +5,8 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@hpke/common': 1.10.1
+  '@hpke/common': 1.13.0
+  mlkem: 2.7.2
   quicvarint: 0.2.1
 
 importers:
@@ -81,9 +82,6 @@ importers:
 
   packages/core:
     dependencies:
-      '@noble/ed25519':
-        specifier: ^3.2.0
-        version: 3.2.0
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
@@ -97,12 +95,9 @@ importers:
       '@hpke/core':
         specifier: 1.9.0
         version: 1.9.0
-      '@hpke/dhkem-x25519':
-        specifier: 1.8.0
-        version: 1.8.0
-      '@noble/curves':
-        specifier: 2.4.0
-        version: 2.4.0
+      '@hpke/hybridkem-x-wing':
+        specifier: 0.7.1
+        version: 0.7.1
       '@noble/post-quantum':
         specifier: 0.7.1
         version: 0.7.1
@@ -154,9 +149,6 @@ importers:
         specifier: ^8.12.1
         version: 8.12.1
     devDependencies:
-      '@noble/ed25519':
-        specifier: ^3.2.0
-        version: 3.2.0
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.2
@@ -172,9 +164,9 @@ importers:
       '@hpke/core':
         specifier: 1.9.0
         version: 1.9.0
-      '@hpke/dhkem-x25519':
-        specifier: 1.8.0
-        version: 1.8.0
+      '@hpke/hybridkem-x-wing':
+        specifier: 0.7.1
+        version: 0.7.1
       '@noble/curves':
         specifier: 2.4.0
         version: 2.4.0
@@ -637,16 +629,16 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@hpke/common@1.10.1':
-    resolution: {integrity: sha512-moJwhmtLtuxiUzzNp1jpfBfx8yefKoO9D/RCR9dmwrnc7qjJqId1rEtQz+lSlU5cabX8daToMSx/7HayXOiaFw==}
+  '@hpke/common@1.13.0':
+    resolution: {integrity: sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA==}
     engines: {node: '>=16.0.0'}
 
   '@hpke/core@1.9.0':
     resolution: {integrity: sha512-pFxWl1nNJeQCSUFs7+GAblHvXBCjn9EPN65vdKlYQil2aURaRxfGMO6vBKGqm1YHTKwiAxJQNEI70PbSowMP9Q==}
     engines: {node: '>=16.0.0'}
 
-  '@hpke/dhkem-x25519@1.8.0':
-    resolution: {integrity: sha512-S1MWWkAfu+TFxySgv5+2P3O4Mx/jk7BsoplzQaA1s3sfUJVJ2UsZsSzSsMc+FXJumLXncoJFlO6mK6mDGspfmA==}
+  '@hpke/hybridkem-x-wing@0.7.1':
+    resolution: {integrity: sha512-8BdZnfIagg8MFuShruSbVuj7/ujg63eNaRx/EE8dJzMg1keh2Vm8BPAigEu5Zzskgu9zv001yHYdV7PK8K0+aA==}
     engines: {node: '>=16.0.0'}
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -715,9 +707,6 @@ packages:
   '@noble/curves@2.4.0':
     resolution: {integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==}
     engines: {node: '>= 20.19.0'}
-
-  '@noble/ed25519@3.2.0':
-    resolution: {integrity: sha512-criDgRlnUA09hchYrTy/JUWPIEap5rZxQe6wDWzRx51oWWpDRcUpuNzlgPxDJaOK6AsW9c0wKcj3rKRv6t+bPQ==}
 
   '@noble/hashes@1.3.2':
     resolution: {integrity: sha512-MVC8EAQp7MvEcm30KWENFjgR+Mkmf+D189XJTkFIlwohU5hcBbn1ZkKq7KVTi2Hme3PMGF390DaL52beVrIihQ==}
@@ -1980,6 +1969,10 @@ packages:
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
 
+  mlkem@2.7.2:
+    resolution: {integrity: sha512-oXYAlmmosZ2bfe75Hb8zr3Egr3KDH5i0dq3Tlx8bqGwvh4BpGxN1GUFc3zmpl/X+vk4QOh89xmpHbhFrQ+nI3g==}
+    engines: {node: '>=16.0.0'}
+
   mlly@1.8.2:
     resolution: {integrity: sha512-d+ObxMQFmbt10sretNDytwt85VrbkhhUA/JBGm1MPaWJ65Cl4wOgLaB1NYvJSZ0Ef03MMEU/0xpPMXUIQ29UfA==}
 
@@ -2798,15 +2791,16 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@hpke/common@1.10.1': {}
+  '@hpke/common@1.13.0': {}
 
   '@hpke/core@1.9.0':
     dependencies:
-      '@hpke/common': 1.10.1
+      '@hpke/common': 1.13.0
 
-  '@hpke/dhkem-x25519@1.8.0':
+  '@hpke/hybridkem-x-wing@0.7.1':
     dependencies:
-      '@hpke/common': 1.10.1
+      '@hpke/common': 1.13.0
+      mlkem: 2.7.2
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -2888,8 +2882,6 @@ snapshots:
   '@noble/curves@2.4.0':
     dependencies:
       '@noble/hashes': 2.4.0
-
-  '@noble/ed25519@3.2.0': {}
 
   '@noble/hashes@1.3.2': {}
 
@@ -3933,6 +3925,8 @@ snapshots:
       brace-expansion: 5.0.12
 
   minimist@1.2.8: {}
+
+  mlkem@2.7.2: {}
 
   mlly@1.8.2:
     dependencies:

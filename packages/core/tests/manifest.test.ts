@@ -36,8 +36,9 @@ describe("vrpc-core dependency isolation", () => {
   });
 
   test("core depends on the @noble/* crypto primitives only", () => {
-    expect(core.dependencies?.["@noble/ed25519"]).toBeDefined();
-    expect(core.dependencies?.["@noble/hashes"]).toBeDefined();
+    expect(
+      Object.keys(core.dependencies ?? {}).filter((name) => name.startsWith("@noble/")),
+    ).toEqual(["@noble/hashes"]);
   });
 });
 

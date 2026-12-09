@@ -10,7 +10,7 @@ import {
   NODE_ID,
   rejectionOf,
   signResponse,
-  TEST_PUBKEY_HEX,
+  TEST_PUBKEY_HASH,
   TEST_SEED,
   thrownBy,
 } from "@w3tech.io/vrpc-test-support";
@@ -81,7 +81,7 @@ describe("ConfidentialClient", () => {
     expect(call?.method).toBe("POST");
     expect(call?.url).toBe(`${KEYED_URL}/confidential?node_id=${NODE_ID}`);
     expect(call?.headers).toEqual({ "content-type": "message/ohttp-req" });
-    expect(bytesToHex(call?.body ?? new Uint8Array(0)).startsWith("00002000010002")).toBe(true);
+    expect(bytesToHex(call?.body ?? new Uint8Array(0)).startsWith("01647a00010002")).toBe(true);
 
     await client.request(jsonRpcCall());
     expect(node.requests).toHaveLength(3);
@@ -149,8 +149,8 @@ describe("ConfidentialClient", () => {
     expect(err).toBeInstanceOf(VerificationError);
     const mismatch = err as ConfidentialSignerMismatch;
     expect(mismatch.kind).toBe("ConfidentialSignerMismatch");
-    expect(mismatch.expectedPubkey).toBe(node.pubkeyHex);
-    expect(mismatch.actualPubkey).toBe(TEST_PUBKEY_HEX);
+    expect(mismatch.expectedPubkeyHash).toBe(node.pubkeyHash);
+    expect(mismatch.actualPubkeyHash).toBe(TEST_PUBKEY_HASH);
   });
 
   test("without a hardware verifier the given fetch makes the cloud verify call", async () => {

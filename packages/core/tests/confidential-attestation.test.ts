@@ -1,4 +1,4 @@
-import { hexToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { AttestationError, type HardwareVerifier } from "@w3tech.io/dstack-verify";
 import {
   type AttestationContext,
@@ -9,28 +9,15 @@ import {
   KEY,
   mockHardwareVerifier,
   NODE_ID,
+  nodeKeys,
   rejectionOf,
-  reportDataV2Hex,
   type TestOuterResponse,
 } from "@w3tech.io/vrpc-test-support";
-import ed25519ToX25519 from "@w3tech.io/vrpc-test-support/vectors/ed25519-to-x25519.json";
 import { describe, expect, test } from "vitest";
 import { AttestationFailed, AttestationUnavailable } from "../src/errors";
 import { BASE_URL, clientFor } from "./support/confidential";
 
 const utf8 = new TextEncoder();
-
-interface RejectRow {
-  name: string;
-  ed25519PublicKey: string;
-  reason: string;
-}
-
-const keyVectors = ed25519ToX25519 as { reject: RejectRow[] };
-
-const unusableKeys = keyVectors.reject.filter(
-  (row) => row.reason === "small-order" || row.reason === "not-torsion-free",
-);
 
 type Fields = Record<string, unknown>;
 
@@ -68,31 +55,24 @@ function countingVerifier(): HardwareVerifier & { calls: number } {
 }
 
 describe("ConfidentialClient attestation: attested key", () => {
-  test.each(unusableKeys)(
-    "an attested $reason key ($name) is rejected after the quote verifies",
-    async ({ ed25519PublicKey }) => {
-      const node = createTestNode();
-      node.setAttestation((context) =>
-        edited(context, (body) => {
-          body.pubkey = `0x${ed25519PublicKey}`;
-          const mldsaPubkey = hexToBytes(String(body.mldsaPubkey).slice(2));
-          body.quote.report_data = `${reportDataV2Hex(ed25519PublicKey, mldsaPubkey)}${context.nonceHex}`;
-        }),
-      );
-      const verifier = countingVerifier();
-      const err = await rejectionOf(
-        clientFor(node.transport, { hardwareVerifier: verifier }).request(jsonRpcCall()),
-      );
+  test("an X-Wing key the report data does not bind fails CHK-A1 and nothing is sent", async () => {
+    const node = createTestNode();
+    const other = nodeKeys(new Uint8Array(32).fill(7)).xwing.publicKey;
+    node.setAttestation((context) =>
+      edited(context, (body) => {
+        body.encryptionPubkey = `0x${bytesToHex(other)}`;
+      }),
+    );
+    const verifier = countingVerifier();
+    const err = await rejectionOf(
+      clientFor(node.transport, { hardwareVerifier: verifier }).request(jsonRpcCall()),
+    );
 
-      expect(err).toBeInstanceOf(AttestationFailed);
-      expect((err as AttestationFailed).detail).toBe(
-        "attested pubkey is not a usable encryption key",
-      );
-      expect((err as Error).cause).toBeUndefined();
-      expect(verifier.calls).toBe(1);
-      expect(countOf(node, isPost)).toBe(0);
-    },
-  );
+    expect(err).toBeInstanceOf(AttestationFailed);
+    expect(err).toMatchObject({ reason: "check", chkId: "CHK-A1" });
+    expect(verifier.calls).toBe(0);
+    expect(countOf(node, isPost)).toBe(0);
+  });
 });
 
 describe("ConfidentialClient attestation: a transport that ignores the size cap", () => {

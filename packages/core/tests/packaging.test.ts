@@ -14,23 +14,25 @@ import tsupConfig from "../tsup.config";
 
 const BUNDLED_PINS: Record<string, string> = {
   "@hpke/core": "1.9.0",
-  "@hpke/dhkem-x25519": "1.8.0",
-  "@noble/curves": "2.4.0",
+  "@hpke/hybridkem-x-wing": "0.7.1",
   "@noble/post-quantum": "0.7.1",
   "bhttp-ts": "0.6.1",
 };
 const TRANSITIVE_PINS: Record<string, { version: string; parents: string[] }> = {
-  "@hpke/common": { version: "1.10.1", parents: ["@hpke/core", "@hpke/dhkem-x25519"] },
+  "@hpke/common": { version: "1.13.0", parents: ["@hpke/core", "@hpke/hybridkem-x-wing"] },
+  mlkem: { version: "2.7.2", parents: ["@hpke/hybridkem-x-wing"] },
+  "@noble/curves": { version: "2.4.0", parents: ["@noble/post-quantum"] },
   quicvarint: { version: "0.2.1", parents: ["bhttp-ts"] },
 };
 const NOBLE_HASHES = "2.4.0";
 const BUNDLED_PACKAGES = [
   "@hpke/core",
-  "@hpke/dhkem-x25519",
+  "@hpke/hybridkem-x-wing",
   "@hpke/common",
   "@noble/curves",
   "@noble/post-quantum",
   "bhttp-ts",
+  "mlkem",
   "quicvarint",
 ];
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
@@ -146,7 +148,15 @@ describe("exact pins", () => {
   });
 
   test("test-support declares the same exact versions as core", () => {
-    const coreVersions = { ...core.devDependencies, ...core.dependencies };
+    const transitive = Object.entries(TRANSITIVE_PINS).map(([name, { version }]) => [
+      name,
+      version,
+    ]);
+    const coreVersions = {
+      ...Object.fromEntries(transitive),
+      ...core.devDependencies,
+      ...core.dependencies,
+    };
     const entries = Object.entries(testSupport.dependencies ?? {});
     expect(entries.length).toBeGreaterThan(0);
     for (const [name, version] of entries) {
@@ -299,7 +309,7 @@ describe("bundling", () => {
       }
       for (const file of readdirSync(distDir).filter((name) => name.endsWith(".d.ts"))) {
         expect(readFileSync(join(distDir, file), "utf8")).not.toMatch(
-          /@hpke|@noble\/curves|@noble\/post-quantum|bhttp-ts|quicvarint/,
+          /@hpke|@noble\/curves|@noble\/post-quantum|bhttp-ts|mlkem|quicvarint/,
         );
       }
     },

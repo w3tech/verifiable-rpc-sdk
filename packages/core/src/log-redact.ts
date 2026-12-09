@@ -38,13 +38,13 @@ export function byteLen(value: string | Uint8Array): string {
   return `${n}B`;
 }
 
-// Above the 130-char Ed25519 signature; the 4412-char ML-DSA-65 signature is shortened.
+// Above the 130-char Ed25519 signature; the 6172-char ML-DSA-87 signature is shortened.
 const MAX_HEADER_CHARS = 256;
 
 /**
  * Keep ONLY `vrpc-*` headers (case-insensitive) with their values verbatim, and
- * drop every other header entirely. The vRPC headers (`vrpc-pubkey`,
- * `vrpc-timestamp`, `vrpc-nodeid`, `vrpc-signature`, `vrpc-signature-mldsa65`) are public wire
+ * drop every other header entirely. The vRPC headers (`vrpc-signature-mldsa`,
+ * `vrpc-pubkey-mldsa`, `vrpc-timestamp`, `vrpc-nodeid`, `vrpc-signature`, `vrpc-pubkey`) are public wire
  * data — part of the signed/verified protocol, never credentials — so no value returned here
  * can be a secret. A value longer than 256 chars keeps its first 16 chars and its length.
  * Stricter than allowlist-redaction: non-vrpc headers (including

@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Web3 Technologies, Inc.
-// In-test Oblivious HTTP recipient that answers like a node holding the Ed25519 seed.
+// In-test Oblivious HTTP recipient that answers like a node holding the seed: the X-Wing suite only.
 
-import {
-  Aes256Gcm,
-  CipherSuite,
-  HkdfSha256,
-  DhkemX25519HkdfSha256 as NativeX25519,
-} from "@hpke/core";
-import { DhkemX25519HkdfSha256 as JsX25519 } from "@hpke/dhkem-x25519";
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { Aes256Gcm, CipherSuite, HkdfSha256 } from "@hpke/core";
+import { XWing } from "@hpke/hybridkem-x-wing";
 import { extract } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 import { BHttpDecoder, BHttpEncoder } from "bhttp-ts";
+import { nodeKeys } from "./sign";
 
-const CONTRACT_HEADER = "00002000010002";
+const XWING_HEADER = "01647a00010002";
 const HEADER_LENGTH = 7;
-const ENC_LENGTH = 32;
+const ENC_LENGTH = 1120;
 const utf8 = new TextEncoder();
 const EMPTY = new Uint8Array(0);
 
@@ -34,28 +29,20 @@ interface OpenedRequest {
 }
 
 interface Recipient {
-  ed25519PublicKey: Uint8Array;
+  /** The 1216-byte X-Wing key requests are sealed to. */
+  encryptionPubkey: Uint8Array;
   openRequest(body: Uint8Array): Promise<OpenedRequest>;
 }
 
-export function x25519SecretFromSeed(seed: Uint8Array): Uint8Array {
-  // toMontgomerySecret returns a 32-byte view over a 64-byte buffer.
-  return ed25519.utils.toMontgomerySecret(seed).slice();
-}
-
-export function createRecipient(seed: Uint8Array, options?: { kem?: "native" | "js" }): Recipient {
-  const suite = new CipherSuite({
-    kem: options?.kem === "native" ? new NativeX25519() : new JsX25519(),
-    kdf: new HkdfSha256(),
-    aead: new Aes256Gcm(),
-  });
-  const skR = x25519SecretFromSeed(seed);
+export function createRecipient(seed: Uint8Array): Recipient {
+  const suite = new CipherSuite({ kem: new XWing(), kdf: new HkdfSha256(), aead: new Aes256Gcm() });
+  const { xwing } = nodeKeys(seed);
 
   async function openRequest(body: Uint8Array): Promise<OpenedRequest> {
     const hdr = body.slice(0, HEADER_LENGTH);
-    if (bytesToHex(hdr) !== CONTRACT_HEADER) throw new Error("unexpected request header");
+    if (bytesToHex(hdr) !== XWING_HEADER) throw new Error("unexpected request header");
     const enc = body.slice(HEADER_LENGTH, HEADER_LENGTH + ENC_LENGTH);
-    const recipientKey = await suite.kem.importKey("raw", skR.slice().buffer, false);
+    const recipientKey = await suite.kem.deserializePrivateKey(xwing.secretKey.slice().buffer);
     const info = concatBytes(utf8.encode("message/bhttp request"), new Uint8Array([0]), hdr);
     const context = await suite.createRecipientContext({ recipientKey, enc, info });
     const bhttp = new Uint8Array(
@@ -103,5 +90,5 @@ export function createRecipient(seed: Uint8Array, options?: { kem?: "native" | "
     };
   }
 
-  return { ed25519PublicKey: ed25519.getPublicKey(seed), openRequest };
+  return { encryptionPubkey: xwing.publicKey, openRequest };
 }

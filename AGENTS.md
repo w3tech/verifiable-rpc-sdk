@@ -77,7 +77,7 @@ simulator fixtures are not self-consistent); it is test code only.
 
 The simulator of the dstack TEE (trusted execution environment) is built from the public
 `Dstack-TEE/dstack` repo at commit `9c50e19` (`git checkout 9c50e19 && cargo build --release -p dstack-guest-agent-simulator`); its fixtures
-are that commit's `sdk/simulator` directory, the source of `attestation-v0.1.0.json` (below).
+are that commit's `sdk/simulator` directory, the source of `attestation-v0.6.0.json` (below).
 
 Build the sidecar with `cargo build` in the sibling `verifiable-rpc-sidecar`
 repo before running integration tests. The debug binary is fine — release is
@@ -97,7 +97,7 @@ message (visible with `--reporter=verbose`). `pnpm -r test` with all three env v
 suite plus the integration suite.
 
 The open-mode integration suites cover the happy path and the canonical attestation
-fixture (`packages/core/tests/fixtures/attestation-v0.1.0.json`); the Ankr Confidential
+fixture (`packages/core/tests/fixtures/attestation-v0.6.0.json`); the Ankr Confidential
 RPC suites also cover tampering, replay and the batch limit against the real sidecar.
 
 **CI:** CI runs the unit suites only; the integration suites run locally with the three

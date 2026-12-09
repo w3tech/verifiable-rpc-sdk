@@ -3,7 +3,7 @@
 // Attest a node: GET `/attestation`, check the answer, verify the quote. The route is unsigned
 // by contract, so no `vRPC-*` signature check runs here.
 
-import { bytesToHex } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import {
   type AttestationBundle,
   AttestationError,
@@ -16,7 +16,13 @@ import { raceAbort } from "./abort";
 import { AttestationFailed, AttestationUnavailable, InvalidNonce } from "./errors";
 import { byteLen, truncateHex } from "./log-redact";
 import type { Logger } from "./logger";
-import { attestedPostQuantumKey, REPORT_DATA_V2_QUERY, reportDataV2Binding } from "./post-quantum";
+import {
+  MLDSA87_PUBKEY_BYTES,
+  pubkeyHashOf,
+  reportDataV2Binding,
+  type SigningKey,
+  XWING_PUBKEY_BYTES,
+} from "./post-quantum";
 import { type ConfidentialTransport, fetchTransport, guardedSend } from "./transport";
 import { getHeader, NODE_ID_RE } from "./verify";
 
@@ -33,14 +39,19 @@ export interface GetQuoteResponse {
 }
 
 /**
- * Top-level attestation response. `pubkey` is `0x` + 64 hex chars (32-byte
- * Ed25519 pubkey), `composeHash` is the `app-compose.json` content hash
- * (may be empty under the simulator), and `app_compose` is the raw verbatim
- * `app-compose.json` text the sidecar returns alongside `composeHash`.
+ * Version 2 attestation response (`/attestation?nonce=<hex>&v=2`, sidecar 0.6.0 and later).
+ * `composeHash` is the `app-compose.json` content hash (may be empty under the simulator), and
+ * `app_compose` is the raw verbatim `app-compose.json` text the sidecar returns alongside
+ * `composeHash`. The quote's report data is
+ * `sha256(utf8("vRPC-REPORTDATA-v2") || pubkey || encryptionPubkey) || nonce`.
  */
 export interface Attestation {
   quote: GetQuoteResponse;
+  /** The ML-DSA-87 signing key: `0x` + 5184 hex chars (2592 bytes). */
   pubkey: string;
+  /** The X-Wing key of Ankr Confidential RPC: `0x` + 2432 hex chars (1216 bytes). */
+  encryptionPubkey: string;
+  reportDataVersion: 2;
   composeHash: string;
   /**
    * Raw verbatim `app_compose` text, served in the `/attestation` body next to
@@ -67,10 +78,11 @@ export interface FetchAttestationOptions {
 }
 
 /**
- * Fetch a TDX attestation bound to a 32-byte nonce: `GET <attestationUrl>?nonce=<hex>[&node_id=<id>]`.
- * A nonce that is not 32 bytes throws {@link InvalidNonce} before any network call. Redirects are
- * not followed; a transport failure or a non-2xx answer throws {@link AttestationUnavailable}, a
- * malformed body {@link AttestationFailed}.
+ * Fetch a version 2 TDX attestation bound to a 32-byte nonce:
+ * `GET <attestationUrl>?nonce=<hex>&v=2[&node_id=<id>]`. A nonce that is not 32 bytes throws
+ * {@link InvalidNonce} before any network call. Redirects are not followed; a transport failure or
+ * a non-2xx answer throws {@link AttestationUnavailable}, a malformed body or a version 1 answer
+ * {@link AttestationFailed}. The quote itself is not verified here.
  */
 export async function fetchAttestation(opts: FetchAttestationOptions): Promise<Attestation> {
   if (opts.nonce.length !== 32) {
@@ -94,14 +106,10 @@ interface GetAttestationOptions {
   headers: Record<string, string>;
   nodeId?: string | undefined;
   signal?: AbortSignal | undefined;
-  /** Asks for the version 2 report data, which also binds the ML-DSA-65 key. */
-  postQuantum?: boolean | undefined;
 }
 
 interface AttestationAnswer {
   attestation: Attestation;
-  /** The whole JSON object, for the fields only post-quantum mode reads. */
-  answer: Record<string, unknown>;
   nodeId: string | undefined;
   status: number;
 }
@@ -115,8 +123,7 @@ async function getAttestation(
     {
       method: "GET",
       url:
-        `${opts.attestationUrl}?nonce=${bytesToHex(opts.nonce)}` +
-        (opts.postQuantum === true ? `&${REPORT_DATA_V2_QUERY}` : "") +
+        `${opts.attestationUrl}?nonce=${bytesToHex(opts.nonce)}&v=2` +
         (opts.nodeId === undefined ? "" : `&node_id=${encodeURIComponent(opts.nodeId)}`),
       headers: opts.headers,
       ...(opts.signal === undefined ? {} : { signal: opts.signal }),
@@ -134,7 +141,7 @@ async function getAttestation(
   if (nodeId !== undefined && !NODE_ID_RE.test(nodeId)) {
     throw new AttestationFailed("malformed", "vRPC-NodeId must be a single node id");
   }
-  return { ...parseAttestationBody(response.body), nodeId, status: response.status };
+  return { attestation: parseAttestationBody(response.body), nodeId, status: response.status };
 }
 
 // Above the gateway's attestation timeout plus the hardware verifier's.
@@ -147,36 +154,32 @@ export interface AttestNodeOptions {
   hardwareVerifier: HardwareVerifier;
   /** Already safe-wrapped; absent keeps the path silent. */
   logger?: Logger | undefined;
-  /** Open mode: the verified signer; the attested pubkey must equal it. */
-  expectPubkey?: string;
+  /** Open mode: `vRPC-Pubkey-MLDSA` of the response; SHA-256 of the attested key must equal it. */
+  expectPubkeyHash?: string;
   /** Open mode: `vRPC-NodeId` of the signed response, sent as `node_id`. */
   nodeId?: string | undefined;
-  /** Attest with the version 2 report data and return the ML-DSA-65 key it binds. */
-  postQuantum: boolean;
 }
 
-export interface NodeAttestation<NodeId extends string | undefined = string | undefined> {
+export interface NodeAttestation<NodeId extends string | undefined = string | undefined>
+  extends SigningKey {
   nodeId: NodeId;
-  pubkeyHex: string;
+  /** The 1216-byte X-Wing key that Ankr Confidential RPC requests are sealed to. */
+  encryptionPubkey: Uint8Array;
   composeHash: string;
   attestedAt: number;
-  /** The attested ML-DSA-65 public key (1952 bytes); `undefined` with `postQuantum` off. */
-  mldsaPubkey: Uint8Array | undefined;
 }
 
-const ATTESTED_PUBKEY_RE = /^0x[0-9a-fA-F]{64}$/;
-
 /**
- * Attest one node with a fresh nonce, failing with `AttestationUnavailable("timeout")` after
- * {@link ATTESTATION_TIMEOUT_MS}. With `expectPubkey` (open mode) the attested pubkey must match it
- * before the hardware verifier runs; without it (Ankr Confidential RPC) the answer must carry
- * `vRPC-NodeId`.
+ * Attest one node with a fresh nonce and the version 2 report data, failing with
+ * `AttestationUnavailable("timeout")` after {@link ATTESTATION_TIMEOUT_MS}. With `expectPubkeyHash`
+ * (open mode) the attested ML-DSA-87 key must match it before the hardware verifier runs; without
+ * it (Ankr Confidential RPC) the answer must carry `vRPC-NodeId`.
  */
 export function attestNode(
-  opts: AttestNodeOptions & { expectPubkey: string },
+  opts: AttestNodeOptions & { expectPubkeyHash: string },
 ): Promise<NodeAttestation>;
 export function attestNode(
-  opts: Omit<AttestNodeOptions, "expectPubkey" | "nodeId">,
+  opts: Omit<AttestNodeOptions, "expectPubkeyHash" | "nodeId">,
 ): Promise<NodeAttestation<string>>;
 export async function attestNode(opts: AttestNodeOptions): Promise<NodeAttestation> {
   const deadline = new AbortController();
@@ -193,50 +196,47 @@ export async function attestNode(opts: AttestNodeOptions): Promise<NodeAttestati
 }
 
 async function attest(opts: AttestNodeOptions, signal: AbortSignal): Promise<NodeAttestation> {
-  const { logger, expectPubkey } = opts;
+  const { logger, expectPubkeyHash } = opts;
   const nonce = crypto.getRandomValues(new Uint8Array(32));
   // The URL may carry the API key; nodeId and nonce identify the fetch.
   logger?.debug("attestation.fetch", {
     ...(opts.nodeId === undefined ? {} : { nodeId: opts.nodeId }),
     nonce: bytesToHex(nonce),
   });
-  const { attestation, answer, nodeId, status } = await getAttestation(opts.transport, {
+  const { attestation, nodeId, status } = await getAttestation(opts.transport, {
     attestationUrl: opts.attestationUrl,
     nonce,
     headers: opts.headers,
     nodeId: opts.nodeId,
     signal,
-    postQuantum: opts.postQuantum,
   });
-  if (expectPubkey === undefined && nodeId === undefined) {
+  if (expectPubkeyHash === undefined && nodeId === undefined) {
     throw new AttestationUnavailable("node-id-missing", { status });
   }
-  if (!ATTESTED_PUBKEY_RE.test(attestation.pubkey)) {
-    throw new AttestationFailed("malformed", "pubkey must be 0x + 64 hex chars");
-  }
-  const pubkeyHex = attestation.pubkey.toLowerCase();
-  if (expectPubkey !== undefined) {
+  const pubkey = hexToBytes(attestation.pubkey.slice(2));
+  const encryptionPubkey = hexToBytes(attestation.encryptionPubkey.slice(2));
+  const pubkeyHash = pubkeyHashOf(pubkey);
+  if (expectPubkeyHash !== undefined) {
     logger?.debug("attestation.correlation", {
-      expectedPubkey: expectPubkey,
-      actualPubkey: pubkeyHex,
-      match: pubkeyHex === expectPubkey,
+      expectedPubkeyHash: expectPubkeyHash,
+      actualPubkeyHash: pubkeyHash,
+      match: pubkeyHash === expectPubkeyHash,
     });
-    if (pubkeyHex !== expectPubkey) {
-      throw new AttestationFailed("pubkey-mismatch", `expected ${expectPubkey}, got ${pubkeyHex}`);
+    if (pubkeyHash !== expectPubkeyHash) {
+      throw new AttestationFailed(
+        "pubkey-mismatch",
+        `expected a key with SHA-256 ${expectPubkeyHash}, got ${pubkeyHash}`,
+      );
     }
   }
-  // Version 2 report data binds a digest of both keys where version 1 has the Ed25519 key.
-  const mldsaPubkey = opts.postQuantum ? attestedPostQuantumKey(answer) : undefined;
-  const boundKeyHex =
-    mldsaPubkey === undefined ? pubkeyHex : reportDataV2Binding(pubkeyHex, mldsaPubkey);
+  const binding = reportDataV2Binding(pubkey, encryptionPubkey);
   if (logger) {
     logger.debug("attestation.received", {
       reportData: attestation.quote.report_data,
       composeHash: attestation.composeHash,
-      pubkeyHex,
-      ...(mldsaPubkey === undefined
-        ? {}
-        : { reportDataVersion: 2, mldsaPubkey: truncateHex(mldsaPubkey), binding: boundKeyHex }),
+      pubkeyHash,
+      encryptionPubkey: truncateHex(encryptionPubkey),
+      binding,
       quote: truncateHex(attestation.quote.quote),
       eventLog: byteLen(attestation.quote.event_log),
       appCompose: byteLen(new TextEncoder().encode(attestation.app_compose)),
@@ -245,7 +245,7 @@ async function attest(opts: AttestNodeOptions, signal: AbortSignal): Promise<Nod
   try {
     await verifyDstackAttestation(
       mapAttestationToBundle(attestation),
-      buildVerifyPolicy(boundKeyHex, nonce, opts.hardwareVerifier, logger),
+      buildVerifyPolicy(binding, nonce, opts.hardwareVerifier, logger),
     );
   } catch (err) {
     if (err instanceof AttestationError) {
@@ -259,10 +259,11 @@ async function attest(opts: AttestNodeOptions, signal: AbortSignal): Promise<Nod
   }
   return {
     nodeId,
-    pubkeyHex,
+    pubkey,
+    pubkeyHash,
+    encryptionPubkey,
     composeHash: attestation.composeHash,
     attestedAt: Date.now(),
-    mldsaPubkey,
   };
 }
 
@@ -276,27 +277,21 @@ function mapAttestationToBundle(attestation: Attestation): AttestationBundle {
   };
 }
 
-/**
- * Binds report_data to the bound key (the Ed25519 pubkey, or the version 2 digest of both keys) and
- * the nonce; the hardware verifier always runs.
- */
+/** Binds report_data to the version 2 digest of both keys and the nonce; the hardware verifier always runs. */
 function buildVerifyPolicy(
-  boundKeyHex: string,
+  binding: string,
   nonce: Uint8Array,
   hardwareVerifier: HardwareVerifier,
   logger: Logger | undefined,
 ): VerifyPolicy {
   return {
-    binding: { expectedPubkey: boundKeyHex, expectedNonce: bytesToHex(nonce) },
+    binding: { expectedPubkey: binding, expectedNonce: bytesToHex(nonce) },
     hardwareVerifier,
     ...(logger === undefined ? {} : { logger }),
   };
 }
 
-function parseAttestationBody(bytes: Uint8Array): {
-  attestation: Attestation;
-  answer: Record<string, unknown>;
-} {
+function parseAttestationBody(bytes: Uint8Array): Attestation {
   let body: unknown;
   try {
     body = JSON.parse(new TextDecoder().decode(bytes));
@@ -304,8 +299,7 @@ function parseAttestationBody(bytes: Uint8Array): {
     // The platform parse error quotes the input.
     throw new AttestationFailed("malformed", "response is not valid JSON");
   }
-  const attestation = narrowAttestation(body);
-  return { attestation, answer: body as Record<string, unknown> };
+  return narrowAttestation(body);
 }
 
 /**
@@ -317,7 +311,19 @@ function narrowAttestation(body: unknown): Attestation {
     throw new AttestationFailed("malformed", "response is not a JSON object");
   }
   const obj = body as Record<string, unknown>;
-  const pubkey = str(obj, "pubkey", "pubkey");
+  // A proxy that drops the `v` query parameter gets a version 1 answer.
+  if (obj.reportDataVersion !== 2) {
+    const got =
+      obj.reportDataVersion === undefined
+        ? "the answer has no reportDataVersion"
+        : `expected reportDataVersion 2, got ${JSON.stringify(obj.reportDataVersion)}`;
+    throw new AttestationFailed(
+      "report-data-version",
+      `${got}: the node or gateway did not answer /attestation?v=2 (a sidecar older than 0.6.0, or a gateway that drops the v parameter)`,
+    );
+  }
+  const pubkey = hexKey(obj, "pubkey", MLDSA87_PUBKEY_BYTES);
+  const encryptionPubkey = hexKey(obj, "encryptionPubkey", XWING_PUBKEY_BYTES);
   const composeHash = str(obj, "composeHash", "composeHash");
   if (obj.quote === null || typeof obj.quote !== "object") {
     throw new AttestationFailed("malformed", "quote must be an object");
@@ -332,11 +338,25 @@ function narrowAttestation(body: unknown): Attestation {
       vm_config: str(quote, "vm_config", "quote.vm_config"),
     },
     pubkey,
+    encryptionPubkey,
+    reportDataVersion: 2,
     composeHash,
     // Raw verbatim app_compose, served next to composeHash. Lenient: absent or
     // non-string (older sidecars / simulator) defaults to "" → CHK-A2 dormant-skips.
     app_compose: typeof obj.app_compose === "string" ? obj.app_compose : "",
   };
+}
+
+/** A `0x`-hex key of exactly `bytes` bytes. */
+function hexKey(obj: Record<string, unknown>, key: string, bytes: number): string {
+  const value = str(obj, key, key);
+  if (!new RegExp(`^0x[0-9a-fA-F]{${bytes * 2}}$`).test(value)) {
+    throw new AttestationFailed(
+      "malformed",
+      `${key} must be 0x + ${bytes * 2} hex chars (${bytes} bytes)`,
+    );
+  }
+  return value;
 }
 
 function str(obj: Record<string, unknown>, key: string, path: string): string {

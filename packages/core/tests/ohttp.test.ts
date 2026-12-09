@@ -1,26 +1,24 @@
-import { HpkeError } from "@hpke/core";
+import { DhkemX25519HkdfSha256, HpkeError } from "@hpke/core";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
-import { createRecipient, NODE_SEED, rejectionOf } from "@w3tech.io/vrpc-test-support";
+import {
+  createRecipient,
+  hideX25519,
+  NODE_SEED,
+  nodeKeys,
+  rejectionOf,
+} from "@w3tech.io/vrpc-test-support";
 import appendixA from "@w3tech.io/vrpc-test-support/vectors/rfc9458-appendix-a.json";
 import { describe, expect, test } from "vitest";
 import { decodeInnerResponse, encodeInnerRequest } from "../src/bhttp";
 import { ConfidentialDecryptFailed, MalformedConfidentialResponse } from "../src/errors";
-import { nodeKeyFromEd25519 } from "../src/node-session";
-import {
-  createSuite,
-  type KemChoice,
-  openResponse,
-  type SealedRequest,
-  seal,
-  sealRequest,
-} from "../src/ohttp";
+import { createSuite, openResponse, type SealedRequest, seal, sealRequest } from "../src/ohttp";
 
 const REQUEST_BODY = '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}';
 const RESPONSE_BODY = '{"jsonrpc":"2.0","id":1,"result":"0x10"}';
-const KEMS: readonly KemChoice[] = ["js", "native"];
+const ENC_BYTES = 1120;
 
 const recipient = createRecipient(NODE_SEED);
-const nodeKey = nodeKeyFromEd25519(recipient.ed25519PublicKey);
+const nodeKey = recipient.encryptionPubkey;
 
 function jsonRpcRequest(): Promise<Uint8Array> {
   return encodeInnerRequest({
@@ -33,7 +31,7 @@ function jsonRpcRequest(): Promise<Uint8Array> {
 }
 
 function encOf(sealed: SealedRequest): string {
-  return bytesToHex(sealed.body.subarray(7, 39));
+  return bytesToHex(sealed.body.subarray(7, 7 + ENC_BYTES));
 }
 
 async function replyTo(sealed: SealedRequest, body = RESPONSE_BODY): Promise<Uint8Array> {
@@ -41,9 +39,9 @@ async function replyTo(sealed: SealedRequest, body = RESPONSE_BODY): Promise<Uin
   return opened.respond({ status: 200, headers: { "content-type": "application/json" }, body });
 }
 
-describe.each(KEMS)("RFC 9458 Appendix A with the %s KEM", (kem) => {
+describe("RFC 9458 Appendix A with its X25519 suite", () => {
   test("seals byte-exact and opens the encapsulated response", async () => {
-    const suite = createSuite(kem, 0x0001);
+    const suite = createSuite(new DhkemX25519HkdfSha256(), 0x0001);
     const ekm = {
       privateKey: await suite.kem.importKey("raw", hexToBytes(appendixA.skE).slice().buffer, false),
       publicKey: await suite.kem.importKey("raw", hexToBytes(appendixA.pkE).slice().buffer, true),
@@ -65,14 +63,14 @@ describe.each(KEMS)("RFC 9458 Appendix A with the %s KEM", (kem) => {
 });
 
 describe("sealRequest", () => {
-  test("uses the contract header and length, and a fresh encapsulation per seal", async () => {
+  test("uses the X-Wing header and length, and a fresh encapsulation per seal", async () => {
     const inner = await jsonRpcRequest();
     const first = await sealRequest(nodeKey, inner);
     const second = await sealRequest(nodeKey, inner);
 
     for (const sealed of [first, second]) {
-      expect(bytesToHex(sealed.body.subarray(0, 7))).toBe("00002000010002");
-      expect(sealed.body.length).toBe(7 + 32 + inner.length + 16);
+      expect(bytesToHex(sealed.body.subarray(0, 7))).toBe("01647a00010002");
+      expect(sealed.body.length).toBe(7 + ENC_BYTES + inner.length + 16);
     }
     expect(encOf(first)).not.toBe(encOf(second));
     expect(bytesToHex(first.body)).not.toBe(bytesToHex(second.body));
@@ -155,19 +153,45 @@ describe("openResponse rejects", () => {
 
 describe("sealing to an unusable node key", () => {
   const cases = [
-    { name: "a small-order X25519 key", key: new Uint8Array(32) },
-    { name: "a 31-byte key", key: nodeKey.slice(0, 31) },
+    { name: "an X25519-size key", key: new Uint8Array(32).fill(9) },
+    { name: "a 1215-byte key", key: nodeKey.slice(0, 1215) },
   ];
 
   test.each(cases)("sealRequest rejects $name", async ({ key }) => {
     const error = await rejectionOf(sealRequest(key, await jsonRpcRequest()));
     expect(error).toBeInstanceOf(HpkeError);
   });
+});
 
-  describe.each(KEMS)("with the %s KEM", (kem) => {
-    test.each(cases)("seal rejects $name", async ({ key }) => {
-      const error = await rejectionOf(seal(createSuite(kem), 0x00, key, await jsonRpcRequest()));
-      expect(error).toBeInstanceOf(HpkeError);
-    });
+describe("X-Wing to a wrong key", () => {
+  test("a request sealed to another node's key does not open at this node", async () => {
+    const other = nodeKeys(new Uint8Array(32).fill(7)).xwing.publicKey;
+    const sealed = await sealRequest(other, await jsonRpcRequest());
+    await expect(recipient.openRequest(sealed.body)).rejects.toBeInstanceOf(Error);
+  });
+
+  test("the node that holds the key opens it and its answer opens at the client", async () => {
+    const sealed = await sealRequest(nodeKey, await jsonRpcRequest());
+    const opened = await recipient.openRequest(sealed.body);
+    expect(new TextDecoder().decode(await opened.request.arrayBuffer())).toBe(REQUEST_BODY);
+    const answer = await decodeInnerResponse(
+      await openResponse(sealed.opener, await replyTo(sealed)),
+    );
+    expect(new TextDecoder().decode(answer.body)).toBe(RESPONSE_BODY);
+  });
+});
+
+describe("a runtime without WebCrypto X25519", () => {
+  test("seals and opens with X-Wing", async () => {
+    const restore = hideX25519();
+    try {
+      const sealed = await sealRequest(nodeKey, await jsonRpcRequest());
+      const answer = await decodeInnerResponse(
+        await openResponse(sealed.opener, await replyTo(sealed)),
+      );
+      expect(answer.status).toBe(200);
+    } finally {
+      restore();
+    }
   });
 });

@@ -2,49 +2,50 @@
 // Copyright 2026 Web3 Technologies, Inc.
 // Sidecar `/attestation` answers and a fetch stub serving them.
 
-import { ed25519 } from "@noble/curves/ed25519.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, concatBytes, hexToBytes } from "@noble/hashes/utils.js";
-import { mldsaKeyPair, TEST_SEED } from "./sign";
+import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
+import { nodeKeys, TEST_SEED } from "./sign";
 
 export interface AttestationOptions {
   seed?: Uint8Array | undefined;
   appCompose?: string | undefined;
-  /** Report data version of the answer: 2 binds both keys. Default 1. */
+  /**
+   * Report data version of the answer. Version 1 binds the Ed25519 key and has no
+   * `encryptionPubkey` or `reportDataVersion`, as a sidecar older than 0.6.0 or a gateway that
+   * drops the `v` parameter answers. Default: 2 when the URL asks for it.
+   */
   reportDataVersion?: 1 | 2 | undefined;
-  /** A sidecar without ML-DSA-65 support: no `mldsaPubkey` or `reportDataVersion`, version 1 report data. */
-  legacy?: boolean | undefined;
+  /** Fields that replace those of the answer after the report data is computed. */
+  patch?: Record<string, unknown> | undefined;
 }
 
 const REPORT_DATA_V2_TAG = new TextEncoder().encode("vRPC-REPORTDATA-v2");
 
-/** `sha256("vRPC-REPORTDATA-v2" || ed25519_pk || mldsa65_pk)` as bare hex. */
-export function reportDataV2Hex(ed25519PubkeyHex: string, mldsaPubkey: Uint8Array): string {
-  const ed25519Pubkey = hexToBytes(ed25519PubkeyHex.replace(/^0x/, ""));
-  return bytesToHex(sha256(concatBytes(REPORT_DATA_V2_TAG, ed25519Pubkey, mldsaPubkey)));
+/** `sha256("vRPC-REPORTDATA-v2" || mldsa_pubkey || xwing_pubkey)` as bare hex. */
+export function reportDataV2Hex(mldsaPubkey: Uint8Array, xwingPubkey: Uint8Array): string {
+  return bytesToHex(sha256(concatBytes(REPORT_DATA_V2_TAG, mldsaPubkey, xwingPubkey)));
 }
 
 // JSON body binding the seed's keys and the nonce; appCompose also sets its composeHash.
 export function attestationBody(nonceHex: string, options: AttestationOptions = {}): string {
-  const seed = options.seed ?? TEST_SEED;
-  const pubkey = bytesToHex(ed25519.getPublicKey(seed));
+  const keys = nodeKeys(options.seed ?? TEST_SEED);
   const appCompose = options.appCompose;
-  const legacy = options.legacy === true;
-  const version = legacy ? 1 : (options.reportDataVersion ?? 1);
-  const mldsaPubkey = legacy ? undefined : mldsaKeyPair(seed).publicKey;
-  const boundKey =
-    version === 2 && mldsaPubkey !== undefined ? reportDataV2Hex(pubkey, mldsaPubkey) : pubkey;
+  const v2 = (options.reportDataVersion ?? 2) === 2;
+  const boundKey = v2
+    ? reportDataV2Hex(keys.mldsa.publicKey, keys.xwing.publicKey)
+    : bytesToHex(keys.ed25519Pubkey);
   return JSON.stringify({
     quote: { quote: "00", event_log: "00", report_data: `${boundKey}${nonceHex}`, vm_config: "" },
-    pubkey: `0x${pubkey}`,
+    pubkey: `0x${bytesToHex(v2 ? keys.mldsa.publicKey : keys.ed25519Pubkey)}`,
+    ...(v2
+      ? { encryptionPubkey: `0x${bytesToHex(keys.xwing.publicKey)}`, reportDataVersion: 2 }
+      : {}),
     composeHash:
       appCompose === undefined
         ? "deadbeef"
         : bytesToHex(sha256(new TextEncoder().encode(appCompose))),
     ...(appCompose === undefined ? {} : { app_compose: appCompose }),
-    ...(mldsaPubkey === undefined
-      ? {}
-      : { mldsaPubkey: `0x${bytesToHex(mldsaPubkey)}`, reportDataVersion: version }),
+    ...options.patch,
   });
 }
 
@@ -68,7 +69,7 @@ export interface AttestationStub {
   readonly urls: string[];
   seed: Uint8Array;
   failNext: number | undefined;
-  /** Answers as a sidecar without ML-DSA-65 support. */
+  /** Answers version 1, as a sidecar older than 0.6.0. */
   legacy: boolean;
 }
 
@@ -88,7 +89,10 @@ export function attestationStub(): AttestationStub {
           headers: { "content-type": "text/plain" },
         });
       }
-      return attestationAnswer(url, { seed: stub.seed, legacy: stub.legacy });
+      return attestationAnswer(url, {
+        seed: stub.seed,
+        ...(stub.legacy ? { reportDataVersion: 1 } : {}),
+      });
     }) as typeof fetch,
     urls,
     seed: TEST_SEED,

@@ -10,13 +10,13 @@ import {
   type AttestationOptions,
   attestationBody as anyAttestationBody,
   CHAIN_ID,
-  mldsaKeyPair,
   mockHardwareVerifier,
   NODE_ID,
+  nodeKeys,
   rejectionOf,
   reportDataV2Hex,
   signResponse,
-  TEST_PUBKEY_HEX,
+  TEST_PUBKEY_HASH,
   TEST_SEED,
 } from "@w3tech.io/vrpc-test-support";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -34,13 +34,15 @@ import { TrustedVerifier } from "../src/trusted-verifier";
 const MiB = 1_048_576;
 const BASE_URL = "https://rpc.example/eth_vrpc";
 const SECRET = "sentinel-SECRET";
-const BAD_PUBKEY = "pubkey must be 0x + 64 hex chars";
-const BAD_MLDSA_PUBKEY = "mldsaPubkey must be 0x + 3904 hex chars";
+const BAD_PUBKEY = "pubkey must be 0x + 5184 hex chars (2592 bytes)";
+const BAD_XWING_PUBKEY = "encryptionPubkey must be 0x + 2432 hex chars (1216 bytes)";
+const NO_V2 =
+  "the node or gateway did not answer /attestation?v=2 (a sidecar older than 0.6.0, or a gateway that drops the v parameter)";
 const NOT_JSON = "response is not valid JSON";
-const MLDSA_PUBKEY = mldsaKeyPair(TEST_SEED).publicKey;
-const BINDING = `0x${reportDataV2Hex(TEST_PUBKEY_HEX, MLDSA_PUBKEY)}`;
+const ED25519_PUBKEY_HEX = Buffer.from(nodeKeys(TEST_SEED).ed25519Pubkey).toString("hex");
+const BINDING = `0x${reportDataV2Hex(nodeKeys(TEST_SEED).mldsa.publicKey, nodeKeys(TEST_SEED).xwing.publicKey)}`;
 
-/** The version 2 answer a sidecar with ML-DSA-65 support gives to `?v=2`. */
+/** The version 2 answer a sidecar gives to `?v=2`. */
 const attestationBody = (nonceHex: string, options: AttestationOptions = {}) =>
   anyAttestationBody(nonceHex, { reportDataVersion: 2, ...options });
 
@@ -196,7 +198,7 @@ const ROWS: Row[] = [
     hardwareCalls: 1,
   },
   {
-    name: "a pubkey of 63 hex characters",
+    name: "a pubkey one hex character short",
     answer: edited((body) => Object.assign(body, { pubkey: String(body.pubkey).slice(0, -1) })),
     error: failed("malformed", BAD_PUBKEY),
   },
@@ -207,7 +209,7 @@ const ROWS: Row[] = [
   },
   {
     name: "a pubkey with non-hex characters",
-    answer: edited((body) => Object.assign(body, { pubkey: `0x${"zz".repeat(32)}` })),
+    answer: edited((body) => Object.assign(body, { pubkey: `0x${"zz".repeat(2592)}` })),
     error: failed("malformed", BAD_PUBKEY),
   },
   {
@@ -244,20 +246,15 @@ const ROWS: Row[] = [
     hardwareError: new TypeError("verifier bug"),
   },
   {
-    name: "a version 1 answer",
-    answer: (nonceHex) => reply(attestationBody(nonceHex, { reportDataVersion: 1 })),
-    error: failed(
-      "report-data-version",
-      "expected reportDataVersion 2, got 1: the node's sidecar or gateway does not serve /attestation?v=2; set postQuantum: false (vrpc-proxy: --no-post-quantum) to accept Ed25519 only",
-    ),
+    name: "a version 1 answer with reportDataVersion 1",
+    answer: (nonceHex) =>
+      reply(attestationBody(nonceHex, { reportDataVersion: 1, patch: { reportDataVersion: 1 } })),
+    error: failed("report-data-version", `expected reportDataVersion 2, got 1: ${NO_V2}`),
   },
   {
-    name: "an answer of a sidecar without ML-DSA-65 support",
-    answer: (nonceHex) => reply(attestationBody(nonceHex, { legacy: true })),
-    error: failed(
-      "report-data-version",
-      "the answer has no reportDataVersion: the node's sidecar or gateway does not serve /attestation?v=2; set postQuantum: false (vrpc-proxy: --no-post-quantum) to accept Ed25519 only",
-    ),
+    name: "a version 1 answer without reportDataVersion",
+    answer: (nonceHex) => reply(attestationBody(nonceHex, { reportDataVersion: 1 })),
+    error: failed("report-data-version", `the answer has no reportDataVersion: ${NO_V2}`),
   },
   {
     name: "a reportDataVersion that is a string",
@@ -265,36 +262,41 @@ const ROWS: Row[] = [
     error: failed("report-data-version"),
   },
   {
-    name: "an answer without mldsaPubkey",
-    answer: edited((body) => delete body.mldsaPubkey),
-    error: failed("malformed", BAD_MLDSA_PUBKEY),
+    name: "an answer without encryptionPubkey",
+    answer: edited((body) => delete body.encryptionPubkey),
+    error: failed("malformed", "missing field: encryptionPubkey"),
   },
   {
-    name: "an mldsaPubkey one byte short",
+    name: "an encryptionPubkey one byte short",
     answer: edited((body) =>
-      Object.assign(body, { mldsaPubkey: String(body.mldsaPubkey).slice(0, -2) }),
+      Object.assign(body, { encryptionPubkey: String(body.encryptionPubkey).slice(0, -2) }),
     ),
-    error: failed("malformed", BAD_MLDSA_PUBKEY),
+    error: failed("malformed", BAD_XWING_PUBKEY),
   },
   {
-    name: "an mldsaPubkey without 0x",
+    name: "an encryptionPubkey without 0x",
     answer: edited((body) =>
-      Object.assign(body, { mldsaPubkey: String(body.mldsaPubkey).slice(2) }),
+      Object.assign(body, { encryptionPubkey: String(body.encryptionPubkey).slice(2) }),
     ),
-    error: failed("malformed", BAD_MLDSA_PUBKEY),
+    error: failed("malformed", BAD_XWING_PUBKEY),
+  },
+  {
+    name: "an Ed25519-size pubkey",
+    answer: edited((body) => Object.assign(body, { pubkey: `0x${ED25519_PUBKEY_HEX}` })),
+    error: failed("malformed", BAD_PUBKEY),
   },
   {
     name: "report_data bound to the Ed25519 key alone",
     answer: edited((body) => {
-      body.quote.report_data = `${TEST_PUBKEY_HEX.slice(2)}${String(body.quote.report_data).slice(64)}`;
+      body.quote.report_data = `${ED25519_PUBKEY_HEX}${String(body.quote.report_data).slice(64)}`;
     }),
     error: failed("check", undefined, "CHK-A1"),
   },
   {
-    name: "an mldsaPubkey other than the one report_data binds",
+    name: "an encryptionPubkey other than the one report_data binds",
     answer: edited((body) => {
-      const other = mldsaKeyPair(new Uint8Array(32).fill(9)).publicKey;
-      body.mldsaPubkey = `0x${Buffer.from(other).toString("hex")}`;
+      const other = nodeKeys(new Uint8Array(32).fill(9)).xwing.publicKey;
+      body.encryptionPubkey = `0x${Buffer.from(other).toString("hex")}`;
     }),
     error: failed("check", undefined, "CHK-A1"),
   },
@@ -435,7 +437,7 @@ describe("attestation outcomes in both modes", () => {
         }),
       );
       if (mode === "confidential") {
-        expect((attested as ConfidentialInfo).pubkey).toBe(TEST_PUBKEY_HEX);
+        expect((attested as ConfidentialInfo).pubkeyHash).toBe(TEST_PUBKEY_HASH);
       }
     } else {
       const pending = rejectionOf(attest());

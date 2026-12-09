@@ -44,20 +44,20 @@ export type AttestationUnavailableReason = "status" | "transport" | "too-large" 
 export class BadSignature extends VerificationError {
     constructor(ctx: BadSignatureContext);
     // (undocumented)
+    readonly expectedPubkeyHash: string;
+    // (undocumented)
     readonly kind: "BadSignature";
     // (undocumented)
     readonly preImageSha256: Uint8Array;
     // (undocumented)
-    readonly pubkeyHex: string;
-    // (undocumented)
-    readonly signatureHex: string;
+    readonly pubkeyHash: string;
 }
 
 // @public (undocumented)
 export interface BadSignatureContext {
+    expectedPubkeyHash: string;
     preImageSha256: Uint8Array;
-    pubkeyHex: string;
-    signatureHex: string;
+    pubkeyHash: string;
 }
 
 // @public
@@ -69,11 +69,11 @@ export class ConfidentialDecryptFailed extends VerificationError {
 
 // @public
 export class ConfidentialSignerMismatch extends VerificationError {
-    constructor(expectedPubkey: string, actualPubkey: string);
+    constructor(expectedPubkeyHash: string, actualPubkeyHash: string);
     // (undocumented)
-    readonly actualPubkey: string;
+    readonly actualPubkeyHash: string;
     // (undocumented)
-    readonly expectedPubkey: string;
+    readonly expectedPubkeyHash: string;
     // (undocumented)
     readonly kind: "ConfidentialSignerMismatch";
 }
@@ -160,7 +160,7 @@ export function mayHaveExecuted(err: unknown): boolean;
 
 // @public
 export class MissingHeader extends VerificationError {
-    constructor(headerName: string);
+    constructor(headerName: string, hint?: string);
     // (undocumented)
     readonly headerName: string;
     // (undocumented)
@@ -168,23 +168,7 @@ export class MissingHeader extends VerificationError {
 }
 
 // @public (undocumented)
-export type OptionName = "url" | "chainId" | "headers" | "replayWindowMs" | "pubkeyCacheTtlMs" | "confidential" | "postQuantum";
-
-// @public
-export class PostQuantumSignatureFailed extends VerificationError {
-    constructor(reason: PostQuantumSignatureFailedReason, detail: string, pubkeyHex: string);
-    // (undocumented)
-    readonly detail: string;
-    // (undocumented)
-    readonly kind: "PostQuantumSignatureFailed";
-    // (undocumented)
-    readonly pubkeyHex: string;
-    // (undocumented)
-    readonly reason: PostQuantumSignatureFailedReason;
-}
-
-// @public (undocumented)
-export type PostQuantumSignatureFailedReason = "missing" | "malformed" | "invalid";
+export type OptionName = "url" | "chainId" | "headers" | "replayWindowMs" | "pubkeyCacheTtlMs" | "confidential";
 
 // @public
 export class RequestRejected extends UnavailableError {
@@ -267,7 +251,7 @@ export abstract class VerificationError extends VrpcError {
 }
 
 // @public (undocumented)
-export type VerificationErrorKind = "MissingHeader" | "MalformedHeader" | "InvalidChainId" | "BadSignature" | "StaleTimestamp" | "InvalidNonce" | "AttestationFailed" | "ConfidentialSignerMismatch" | "ConfidentialDecryptFailed" | "MalformedConfidentialResponse" | "PostQuantumSignatureFailed";
+export type VerificationErrorKind = "MissingHeader" | "MalformedHeader" | "InvalidChainId" | "BadSignature" | "StaleTimestamp" | "InvalidNonce" | "AttestationFailed" | "ConfidentialSignerMismatch" | "ConfidentialDecryptFailed" | "MalformedConfidentialResponse";
 
 // @public
 export abstract class VrpcError extends Error {
