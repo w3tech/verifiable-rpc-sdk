@@ -4,7 +4,6 @@
 
 import http from "node:http";
 import { gzipSync } from "node:zlib";
-import { getPublicKeyAsync } from "@noble/ed25519";
 import { AttestationError, type HardwareVerifier } from "@w3tech.io/dstack-verify";
 import { ConfidentialClient } from "@w3tech.io/vrpc-core/confidential";
 import type { TestOuterResponse, TestUpstreamResponse } from "@w3tech.io/vrpc-test-support";
@@ -317,13 +316,13 @@ const postRows: Row[] = [
   },
   {
     title: "decoded answer over the body limit",
-    // Above the version 2 attestation answer, which carries the 1952-byte ML-DSA-65 key in hex.
-    config: { maxBodyBytes: 8192 },
+    // Above the version 2 attestation answer, which the same cap bounds.
+    config: { maxBodyBytes: 16_384 },
     install: () => {
       answer = () => ({
         status: 200,
         headers: { "content-type": "application/octet-stream" },
-        body: Buffer.alloc(16384, 0x61),
+        body: Buffer.alloc(32_768, 0x61),
       });
     },
     status: 502,
@@ -349,14 +348,13 @@ const postRows: Row[] = [
   {
     title: "answer signed by another node key",
     install: async ({ node }) => {
-      const pubkeyHex = `0x${toHex(await getPublicKeyAsync(OTHER_SEED))}`;
       node.node.setConfidential(async (context) => {
         const normal = await context.normal();
         return {
           ...normal,
           headers: {
             ...normal.headers,
-            ...context.sign(normal.body, { seed: OTHER_SEED, pubkeyHex }),
+            ...context.sign(normal.body, { seed: OTHER_SEED }),
           },
         };
       });

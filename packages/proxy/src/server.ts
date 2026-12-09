@@ -104,7 +104,6 @@ export function createServerWith(config: ProxyConfig, overrides: ProxyTestOverri
       hardwareVerifier: overrides.hardwareVerifier,
       replayWindowMs: config.replayWindowMs,
       pubkeyCacheTtlMs: config.pubkeyCacheTtlMs,
-      postQuantum: config.postQuantum,
     });
     const handler = openHandler(config, verifier, proxyLogger, dispatcher);
     return createServer(handler, config.maxBodyBytes, proxyLogger, dispatcher);
@@ -131,7 +130,6 @@ function createConfidentialServer(
     fetch: agentFetch(dispatcher),
     replayWindowMs: config.replayWindowMs,
     pubkeyCacheTtlMs: config.pubkeyCacheTtlMs,
-    postQuantum: config.postQuantum,
   };
 
   const client = new ConfidentialClient(options);

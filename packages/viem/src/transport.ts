@@ -28,7 +28,7 @@ export function vrpcHttp(
   opts: VrpcHttpOptions & { confidential: true },
 ): Transport<"vrpc-http", ConfidentialValue>;
 /**
- * A viem `Transport` that Ed25519-verifies every response over its raw bytes
+ * A viem `Transport` that ML-DSA-87-verifies every response over its raw bytes
  * before it reaches the client. Drop-in:
  * `createPublicClient({ transport: vrpcHttp(url) })`. The URL is the explicit
  * vRPC route (e.g. `…/arbitrum_vrpc`), used verbatim for RPC; the transport
@@ -50,7 +50,6 @@ export function vrpcHttp(
     replayWindowMs: opts.replayWindowMs,
     pubkeyCacheTtlMs: opts.pubkeyCacheTtlMs,
     confidential: opts.confidential,
-    postQuantum: opts.postQuantum,
   });
   if (confidential) return confidentialHttp(urls.rpcUrl, opts);
   const fetchFn = opts.fetchFn ?? fetch;
@@ -63,7 +62,6 @@ export function vrpcHttp(
     pubkeyCacheTtlMs: opts.pubkeyCacheTtlMs,
     hardwareVerifier: opts.hardwareVerifier,
     logger: opts.logger,
-    postQuantum: opts.postQuantum,
     // As viem's http transport: RpcRequestError only for a well-formed JSON-RPC error.
     httpError: (response, payload, json) =>
       isRpcError(json)
@@ -171,7 +169,6 @@ function confidentialHttp(
         logger: opts.logger,
         hardwareVerifier: opts.hardwareVerifier,
         fetch: opts.fetchFn as typeof fetch | undefined,
-        postQuantum: opts.postQuantum,
       }),
     };
     const confidential = bound.client;

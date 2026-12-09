@@ -114,7 +114,8 @@ export async function startMockSidecar(opts: MockSidecarOptions = {}): Promise<M
         delete headers["vRPC-Timestamp"];
       }
       if (tamper === "drop-mldsa-header") {
-        delete headers["vRPC-Signature-MLDSA65"];
+        delete headers["vRPC-Signature-MLDSA"];
+        delete headers["vRPC-Pubkey-MLDSA"];
       }
       if (contentEncoding !== undefined) {
         headers["content-encoding"] = contentEncoding;

@@ -57,7 +57,6 @@ export interface ProxyConfig {
     logLevel: LogLevel;
     // (undocumented)
     maxBodyBytes: number;
-    postQuantum?: boolean;
     pubkeyCacheTtlMs?: number;
     // (undocumented)
     replayWindowMs?: number;

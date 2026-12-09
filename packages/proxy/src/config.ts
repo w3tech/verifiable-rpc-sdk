@@ -36,11 +36,6 @@ export interface ProxyConfig {
    * nothing is sent upstream in plaintext.
    */
   confidential?: boolean;
-  /**
-   * Post-quantum verification (ML-DSA-65 signature on every response, version 2 attestation);
-   * on unless `false` (`--no-post-quantum`, `VRPC_PROXY_POST_QUANTUM=false`).
-   */
-  postQuantum?: boolean;
   /** Non-fatal startup warnings; cli.ts prints them to stderr. */
   warnings?: string[];
 }
@@ -60,8 +55,6 @@ const PARSE_OPTIONS = {
   "log-level": { type: "string" },
   "max-body-bytes": { type: "string" },
   confidential: { type: "boolean" },
-  "post-quantum": { type: "boolean" },
-  "no-post-quantum": { type: "boolean" },
 } as const;
 
 function parsePositiveInt(value: string, flag: string): number {
@@ -108,26 +101,6 @@ function parseConfidential(flag: boolean | undefined, env: string | undefined): 
   );
 }
 
-// On by default; like VRPC_PROXY_CONFIDENTIAL, an unrecognised env value is an error.
-function parsePostQuantum(
-  on: boolean | undefined,
-  off: boolean | undefined,
-  env: string | undefined,
-): boolean {
-  if (on === true && off === true) {
-    throw new ConfigError("--post-quantum and --no-post-quantum cannot both be set");
-  }
-  if (on === true) return true;
-  if (off === true) return false;
-  if (env === undefined || env === "") return true;
-  const value = env.toLowerCase();
-  if (value === "1" || value === "true") return true;
-  if (value === "0" || value === "false") return false;
-  throw new ConfigError(
-    `VRPC_PROXY_POST_QUANTUM must be 1, true, 0 or false (or pass --no-post-quantum), got ${JSON.stringify(env)}`,
-  );
-}
-
 /**
  * Parse and validate the proxy configuration from CLI argv and environment.
  * Throws ConfigError for any transport/config problem and lets core's
@@ -146,8 +119,6 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): ProxyConfig
     "log-level"?: string;
     "max-body-bytes"?: string;
     confidential?: boolean;
-    "post-quantum"?: boolean;
-    "no-post-quantum"?: boolean;
   };
   try {
     ({ values } = parseArgs({
@@ -243,15 +214,6 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv): ProxyConfig
   }
   if (parseConfidential(values.confidential, env.VRPC_PROXY_CONFIDENTIAL)) {
     config.confidential = true;
-  }
-  if (
-    !parsePostQuantum(
-      values["post-quantum"],
-      values["no-post-quantum"],
-      env.VRPC_PROXY_POST_QUANTUM,
-    )
-  ) {
-    config.postQuantum = false;
   }
   if (upstreamParsed.search !== "") {
     config.warnings = [

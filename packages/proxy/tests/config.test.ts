@@ -153,48 +153,6 @@ describe("parseConfig", () => {
     expect(config.attestationHeaders["x-api-key"]).toBeUndefined();
   });
 
-  test("postQuantumIsOnByDefault", () => {
-    expect(parseConfig(BASE, {}).postQuantum).not.toBe(false);
-    expect(parseConfig([...BASE, "--post-quantum"], {}).postQuantum).not.toBe(false);
-  });
-
-  test("noPostQuantumFlagTurnsItOff", () => {
-    expect(parseConfig([...BASE, "--no-post-quantum"], {}).postQuantum).toBe(false);
-  });
-
-  test("postQuantumEnvAcceptsZeroAndFalseInAnyCase", () => {
-    for (const value of ["0", "false", "FALSE", "False"]) {
-      expect(parseConfig(BASE, { VRPC_PROXY_POST_QUANTUM: value }).postQuantum).toBe(false);
-    }
-    for (const value of ["1", "true", "TRUE", ""]) {
-      expect(parseConfig(BASE, { VRPC_PROXY_POST_QUANTUM: value }).postQuantum).not.toBe(false);
-    }
-  });
-
-  test("postQuantumFlagsWinOverEnv", () => {
-    expect(
-      parseConfig([...BASE, "--post-quantum"], { VRPC_PROXY_POST_QUANTUM: "false" }).postQuantum,
-    ).not.toBe(false);
-    expect(
-      parseConfig([...BASE, "--no-post-quantum"], { VRPC_PROXY_POST_QUANTUM: "1" }).postQuantum,
-    ).toBe(false);
-  });
-
-  test("postQuantumEnvUnrecognisedValueThrowsConfigError", () => {
-    for (const value of ["yes", "off", "2"]) {
-      const parse = () => parseConfig(BASE, { VRPC_PROXY_POST_QUANTUM: value });
-      expect(parse).toThrow(ConfigError);
-      expect(parse).toThrow(/--no-post-quantum/);
-      expect(parse).toThrow(/VRPC_PROXY_POST_QUANTUM/);
-    }
-  });
-
-  test("bothPostQuantumFlagsThrowConfigError", () => {
-    expect(() => parseConfig([...BASE, "--post-quantum", "--no-post-quantum"], {})).toThrow(
-      ConfigError,
-    );
-  });
-
   test("confidentialFlagTurnsModeOn", () => {
     expect(parseConfig([...BASE, "--confidential"], {}).confidential).toBe(true);
   });

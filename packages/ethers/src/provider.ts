@@ -40,7 +40,7 @@ function integerOf(chainId: string): bigint | undefined {
 }
 
 /**
- * `JsonRpcProvider` that Ed25519-verifies every response over its raw bytes and
+ * `JsonRpcProvider` that ML-DSA-87-verifies every response over its raw bytes and
  * lazily attests the signing pubkey via TDX (per pubkey, TTL-cached). Drop-in:
  * `new VrpcProvider(url)`; the URL is used verbatim for RPC and the SDK derives
  * the `/attestation` sub-route from it.
@@ -68,7 +68,6 @@ export class VrpcProvider extends JsonRpcProvider {
       hardwareVerifier,
       logger,
       confidential,
-      postQuantum,
       ...ethersOpts
     } = options;
 
@@ -82,7 +81,6 @@ export class VrpcProvider extends JsonRpcProvider {
         replayWindowMs,
         pubkeyCacheTtlMs,
         confidential,
-        postQuantum,
       },
       confidential === true ? ["chainId"] : [],
     );
@@ -123,7 +121,6 @@ export class VrpcProvider extends JsonRpcProvider {
           hardwareVerifier,
           fetch: fetchFn,
           transport: fetchRequestTransport(() => this._getConnection(), fetchFn),
-          postQuantum,
         }),
         chainId,
       };
@@ -138,7 +135,6 @@ export class VrpcProvider extends JsonRpcProvider {
       pubkeyCacheTtlMs,
       hardwareVerifier,
       logger,
-      postQuantum,
       // assertOk throws for every non-2xx answer, bodyJson for a 2xx that is not UTF-8 JSON;
       // a signed answer reaches them only after verify.
       httpError: ({ fetch }: Posted) => {

@@ -38,7 +38,6 @@ function startupBanner(config: ProxyConfig): string {
     `  max-body-bytes:        ${config.maxBodyBytes}`,
     `  log-level:             ${config.logLevel}`,
     `  confidential:          ${config.confidential === true ? "on" : "off"}`,
-    `  post-quantum:          ${config.postQuantum === false ? "off" : "on"}`,
     "",
   ].join("\n");
 }

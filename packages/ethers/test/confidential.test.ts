@@ -392,7 +392,7 @@ describe("eager attestation", () => {
 
     expect(info).toEqual({
       nodeId: NODE_ID,
-      pubkey: node.pubkeyHex,
+      pubkeyHash: node.pubkeyHash,
       composeHash: "deadbeef",
       attestedAt: expect.any(Number),
     });

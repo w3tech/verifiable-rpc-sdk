@@ -18,26 +18,18 @@
 // fetch-mock; the `/attestation` GET leg by the injected `fetch` option
 // (`attestationStub`). No live network.
 
-import {
-  AttestationFailed,
-  PostQuantumSignatureFailed,
-  type VrpcOptions,
-  VrpcProvider,
-} from "@w3tech.io/vrpc-ethers";
+import { VrpcProvider } from "@w3tech.io/vrpc-ethers";
 import {
   type AttestationStub,
   attestationAnswer,
   attestationStub,
   CHAIN_ID,
-  createTestNode,
   jsonResult,
   mockHardwareVerifier,
-  rejectionOf,
   SINGLE_RESULT_BALANCE_HEX,
   WIDE_WINDOW,
 } from "@w3tech.io/vrpc-test-support";
-import { serveTestNode } from "@w3tech.io/vrpc-test-support/server";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { signingRequest } from "./helpers";
 
 const CHAIN_ID_NUMBER = Number(CHAIN_ID); // 42161 (arbitrum)
@@ -45,11 +37,7 @@ const ADDR = "0x1111111111111111111111111111111111111111";
 const NODE_ID = "node-abc";
 
 /** Construct a VrpcProvider whose RPC leg is the signing mock + injected attestation fetch. */
-function vrpcProviderWith(
-  mock: AttestationStub,
-  signOpts: { nodeId?: string; postQuantum?: boolean },
-  options: VrpcOptions = {},
-): VrpcProvider {
+function vrpcProviderWith(mock: AttestationStub, signOpts: { nodeId?: string }): VrpcProvider {
   return new VrpcProvider(
     signingRequest((id) => jsonResult(SINGLE_RESULT_BALANCE_HEX, id), signOpts),
     CHAIN_ID_NUMBER,
@@ -59,7 +47,6 @@ function vrpcProviderWith(
       hardwareVerifier: mockHardwareVerifier(),
       // Each call reaches the verifier, not ethers' own result cache.
       cacheTimeout: -1,
-      ...options,
     },
   );
 }
@@ -126,59 +113,5 @@ describe("VrpcProvider always-on attestation E2E", () => {
 
     await provider.getBalance(ADDR);
     expect(attHeaders?.get("x-api-key")).toBe("regression-key");
-  });
-});
-
-describe("VrpcProvider post-quantum", () => {
-  test("on by default: attests with v=2 and verifies the ML-DSA-65 signature", async () => {
-    const mock = attestationStub();
-    const provider = vrpcProviderWith(mock, { nodeId: NODE_ID });
-    await expect(provider.getBalance(ADDR)).resolves.toBe(BigInt(SINGLE_RESULT_BALANCE_HEX));
-    expect(new URL(mock.urls[0] ?? "").searchParams.get("v")).toBe("2");
-  });
-
-  test("a sidecar without ML-DSA-65 support fails closed, naming the option", async () => {
-    const mock = attestationStub();
-    mock.legacy = true;
-    const provider = vrpcProviderWith(mock, { nodeId: NODE_ID, postQuantum: false });
-    const err = await rejectionOf(provider.getBalance(ADDR));
-    expect(err).toBeInstanceOf(PostQuantumSignatureFailed);
-    expect(err).toMatchObject({ reason: "missing" });
-    expect((err as Error).message).toContain("postQuantum: false");
-    expect(mock.urls).toHaveLength(0);
-  });
-
-  test("postQuantum false talks to a sidecar without ML-DSA-65 support", async () => {
-    const mock = attestationStub();
-    mock.legacy = true;
-    const provider = vrpcProviderWith(
-      mock,
-      { nodeId: NODE_ID, postQuantum: false },
-      { postQuantum: false },
-    );
-    await expect(provider.getBalance(ADDR)).resolves.toBe(BigInt(SINGLE_RESULT_BALANCE_HEX));
-    expect(new URL(mock.urls[0] ?? "").searchParams.has("v")).toBe(false);
-  });
-
-  test("confidential mode: a node without ML-DSA-65 support fails the attestation", async () => {
-    const server = await serveTestNode(createTestNode({ postQuantum: false }));
-    onTestFinished(() => server.close());
-    const options = {
-      confidential: true,
-      hardwareVerifier: mockHardwareVerifier(),
-      cacheTimeout: -1,
-    };
-    const provider = new VrpcProvider(`${server.url}/eth_vrpc`, CHAIN_ID_NUMBER, options);
-    onTestFinished(() => provider.destroy());
-    const err = await rejectionOf(provider.confidentialReady());
-    expect(err).toBeInstanceOf(AttestationFailed);
-    expect(err).toMatchObject({ reason: "report-data-version" });
-
-    const off = new VrpcProvider(`${server.url}/eth_vrpc`, CHAIN_ID_NUMBER, {
-      ...options,
-      postQuantum: false,
-    });
-    onTestFinished(() => off.destroy());
-    await expect(off.getBlockNumber()).resolves.toBe(16);
   });
 });

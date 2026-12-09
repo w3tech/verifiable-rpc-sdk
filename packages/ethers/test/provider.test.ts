@@ -379,7 +379,7 @@ describe("response classes", () => {
   test.each<[string, SignedAnswerOptions, string, number]>([
     ["signed 2xx → value", {}, "value", 1],
     ["signed 500 → SERVER_ERROR", { status: 500 }, "SERVER_ERROR", 1],
-    ["tampered signed 500 → BadSignature", { status: 500, tamper: true }, "BadSignature", 0],
+    ["tampered signed 500 → BadSignature", { status: 500, tamper: true }, "BadSignature", 1],
     ["unsigned 2xx → MissingHeader", { unsigned: true }, "MissingHeader", 0],
     ["unsigned 502 → SERVER_ERROR", { status: 502, unsigned: true }, "SERVER_ERROR", 0],
   ])("%s", async (_, answer, expected, attestations) => {

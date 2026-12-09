@@ -466,7 +466,7 @@ describe("transport value", () => {
 
     expect(client.transport.getConfidentialInfo()).toBeUndefined();
     const info = await client.transport.ready();
-    expect(info).toMatchObject({ nodeId: NODE_ID, pubkey: node.pubkeyHex });
+    expect(info).toMatchObject({ nodeId: NODE_ID, pubkeyHash: node.pubkeyHash });
     expect(client.transport.getConfidentialInfo()).toEqual(info);
     await client.transport.ready();
 

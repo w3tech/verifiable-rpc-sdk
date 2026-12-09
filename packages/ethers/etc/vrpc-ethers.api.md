@@ -22,7 +22,6 @@ export interface VrpcOptions extends JsonRpcApiProviderOptions {
     fetch?: typeof fetch;
     hardwareVerifier?: HardwareVerifier;
     logger?: Logger;
-    postQuantum?: boolean;
     pubkeyCacheTtlMs?: number;
     replayWindowMs?: number;
 }
