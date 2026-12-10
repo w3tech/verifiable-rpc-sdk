@@ -89,8 +89,9 @@ event-log replay remain deferred to a future release.
 
 - **CHK-A1 — report_data → pubkey/nonce binding (HARD).** Shape-gates
   `report_data` to 64 bytes, then asserts `report_data[0:32] == expectedPubkey`
-  (the Ed25519 key the SDK verifies `vRPC-Signature` against — swapped-key /
-  wrong-node defence) and `report_data[32:64] == expectedNonce` (freshness /
+  (`@w3tech.io/vrpc-core` passes the version 2 digest
+  `sha256("vRPC-REPORTDATA-v2" ‖ ML-DSA-87 key ‖ X-Wing key)` of the keys it
+  verifies signatures with and encrypts to — swapped-key / wrong-node defence) and `report_data[32:64] == expectedNonce` (freshness /
   anti-replay). A mismatch **always** throws `AttestationError("CHK-A1")` — it
   is unconditional and fail-closed.
 

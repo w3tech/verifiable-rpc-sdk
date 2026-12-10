@@ -38,12 +38,16 @@ export function byteLen(value: string | Uint8Array): string {
   return `${n}B`;
 }
 
+// Above the 130-char Ed25519 signature; the 6172-char ML-DSA-87 signature is shortened.
+const MAX_HEADER_CHARS = 256;
+
 /**
  * Keep ONLY `vrpc-*` headers (case-insensitive) with their values verbatim, and
- * drop every other header entirely. The vRPC headers (`vrpc-pubkey`,
- * `vrpc-timestamp`, `vrpc-nodeid`, `vrpc-signature`) are public wire data — part
- * of the signed/verified protocol, never credentials — so no value returned here
- * can be a secret. Stricter than allowlist-redaction: non-vrpc headers (including
+ * drop every other header entirely. The vRPC headers (`vrpc-signature-mldsa`,
+ * `vrpc-pubkey-mldsa`, `vrpc-timestamp`, `vrpc-nodeid`, `vrpc-signature`, `vrpc-pubkey`) are public wire
+ * data — part of the signed/verified protocol, never credentials — so no value returned here
+ * can be a secret. A value longer than 256 chars keeps its first 16 chars and its length.
+ * Stricter than allowlist-redaction: non-vrpc headers (including
  * any future credential header like `authorization` / `x-api-key`) are not even
  * emitted, so a secret cannot leak by omission and the log stays uncluttered.
  */
@@ -51,7 +55,7 @@ export function pickVrpcHeaders(headers: Record<string, string>): Record<string,
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers)) {
     if (k.toLowerCase().startsWith("vrpc-")) {
-      out[k] = v;
+      out[k] = v.length > MAX_HEADER_CHARS ? `${v.slice(0, 16)}…(${v.length} chars)` : v;
     }
   }
   return out;

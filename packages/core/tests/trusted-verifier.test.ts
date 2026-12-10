@@ -4,7 +4,7 @@ import {
   collectingLogger,
   mockHardwareVerifier,
   signResponse,
-  TEST_PUBKEY_HEX,
+  TEST_PUBKEY_HASH,
   TEST_SEED,
   thrownBy,
 } from "@w3tech.io/vrpc-test-support";
@@ -107,7 +107,7 @@ describe("TrustedVerifier / trust seam", () => {
 
     const verified = await tv.verify(pair.requestBytes, pair.responseBytes, pair.headers);
 
-    expect(verified.verification.pubkeyHex).toBe(TEST_PUBKEY_HEX);
+    expect(verified.verification.pubkeyHash).toBe(TEST_PUBKEY_HASH);
     expect(mock.urls.length).toBe(1);
   });
 
@@ -120,7 +120,7 @@ describe("TrustedVerifier / trust seam", () => {
 
     const verified = await tv.verify(pair.requestBytes, pair.responseBytes, pair.headers);
 
-    expect(verified.verification.pubkeyHex).toBe(TEST_PUBKEY_HEX);
+    expect(verified.verification.pubkeyHash).toBe(TEST_PUBKEY_HASH);
     expect(mock.urls.length).toBe(1);
     // Fetched WITHOUT node_id.
     expect(mock.urls.at(-1)).toContain("?nonce=");
@@ -144,7 +144,7 @@ describe("TrustedVerifier / trust seam", () => {
     // Reset the counter; a second verify within TTL must NOT fetch.
     mock.urls.length = 0;
     const second = await tv.verify(pair.requestBytes, pair.responseBytes, pair.headers);
-    expect(second.verification.pubkeyHex).toBe(TEST_PUBKEY_HEX);
+    expect(second.verification.pubkeyHash).toBe(TEST_PUBKEY_HASH);
     expect(mock.urls.length).toBe(0);
   });
 
@@ -335,7 +335,7 @@ describe("TrustedVerifier / opt-in logger narration", () => {
 
     // Verify must still resolve despite the throwing logger (safeLogger wrap).
     const verified = await tv.verify(pair.requestBytes, pair.responseBytes, pair.headers);
-    expect(verified.verification.pubkeyHex).toBe(TEST_PUBKEY_HEX);
+    expect(verified.verification.pubkeyHash).toBe(TEST_PUBKEY_HASH);
   });
 });
 

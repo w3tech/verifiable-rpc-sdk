@@ -2,14 +2,14 @@
 // Copyright 2026 Web3 Technologies, Inc.
 // End-to-end integration tests: dstack simulator + real sidecar binary + the
 // in-process verifying proxy. The proxy runs its production pipeline (real
-// attestation fetch from the live sidecar, real Ed25519 verify, replay window)
+// attestation fetch from the live sidecar, real ML-DSA-87 verify, replay window)
 // with only the hardware verifier mocked — a simulator quote is not real TDX.
 // Every test re-verifies the client-visible bytes with core's `verifyResponse`;
 // that re-verification IS the byte-identity proof (the Ed25519 signature covers
 // the exact bytes, so any relay mutation fails verification).
 //
 import type { Server } from "node:http";
-import { verifyResponse } from "@w3tech.io/vrpc-core";
+import { fetchAttestation, verifyResponse } from "@w3tech.io/vrpc-core";
 import { mockHardwareVerifier } from "@w3tech.io/vrpc-test-support";
 import {
   INTEROP_SKIP_MESSAGE,
@@ -32,6 +32,13 @@ const d = integrationEnabled ? describe : describe.skip;
 // bytes so their pre-images (and deterministic Ed25519 signatures) always
 // differ, even when two loopback round-trips land in the same millisecond.
 let nextId = 1;
+
+/** The ML-DSA-87 key of the sidecar's version 2 attestation (the proxy verified its quote). */
+async function attestedKey(url: string): Promise<Uint8Array> {
+  const nonce = crypto.getRandomValues(new Uint8Array(32));
+  const att = await fetchAttestation({ attestationUrl: `${url}/attestation`, nonce });
+  return Uint8Array.from(Buffer.from(att.pubkey.slice(2), "hex"));
+}
 
 function encode(payload: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(payload));
@@ -96,8 +103,9 @@ d("integration: proxy e2e", () => {
     // the proxy before these bytes ever reach us.
     const pair = await verifyResponse(requestBytes, responseBytes, headers, {
       chainId,
+      pubkey: await attestedKey(sidecar.url),
     });
-    expect(pair.verification.pubkeyHex).toBe(sidecar.pubkeyHex);
+    expect(pair.verification.pubkeyHash).toMatch(/^0x[0-9a-f]{64}$/);
   });
 
   it("batch JSON-RPC POST relays as ONE upstream request and re-verifies (R6)", async () => {
@@ -131,12 +139,14 @@ d("integration: proxy e2e", () => {
     // output unmutated (signatures are per-call — never byte-diff two calls).
     const pair = await verifyResponse(requestBytes, responseBytes, res.headers, {
       chainId,
+      pubkey: await attestedKey(sidecar.url),
     });
-    expect(pair.verification.pubkeyHex).toBe(sidecar.pubkeyHex);
+    expect(pair.verification.pubkeyHash).toMatch(/^0x[0-9a-f]{64}$/);
 
     expect(res.headers.get("vrpc-signature")).toBeTruthy();
     expect(res.headers.get("vrpc-timestamp")).toBeTruthy();
-    expect(res.headers.get("vrpc-pubkey")).toBe(sidecar.pubkeyHex);
+    expect(res.headers.get("vrpc-pubkey-mldsa")).toBe(pair.verification.pubkeyHash);
+    expect(res.headers.get("vrpc-pubkey")).toBe(sidecar.ed25519Pubkey);
   });
 
   it("path-based REST GET with empty body forwards path+query and verifies (R7)", async () => {
@@ -161,11 +171,13 @@ d("integration: proxy e2e", () => {
     // verification is symmetric with requestBytes = new Uint8Array(0).
     const pair = await verifyResponse(new Uint8Array(0), responseBytes, res.headers, {
       chainId,
+      pubkey: await attestedKey(sidecar.url),
     });
-    expect(pair.verification.pubkeyHex).toBe(sidecar.pubkeyHex);
+    expect(pair.verification.pubkeyHash).toMatch(/^0x[0-9a-f]{64}$/);
 
     expect(res.headers.get("vrpc-signature")).toBeTruthy();
     expect(res.headers.get("vrpc-timestamp")).toBeTruthy();
-    expect(res.headers.get("vrpc-pubkey")).toBe(sidecar.pubkeyHex);
+    expect(res.headers.get("vrpc-pubkey-mldsa")).toBe(pair.verification.pubkeyHash);
+    expect(res.headers.get("vrpc-pubkey")).toBe(sidecar.ed25519Pubkey);
   });
 });

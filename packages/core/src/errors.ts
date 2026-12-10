@@ -4,7 +4,7 @@
 //
 // Discriminated union via the `kind` field plus a class hierarchy:
 //   try { ... } catch (err: unknown) {
-//     if (err instanceof BadSignature) { /* err.signatureHex, err.pubkeyHex, ... */ }
+//     if (err instanceof BadSignature) { /* err.pubkeyHash, err.preImageSha256, ... */ }
 //     // OR
 //     if (err instanceof VerificationError && err.kind === "BadSignature") { ... }
 //   }
@@ -52,12 +52,18 @@ export abstract class VerificationError extends VrpcError {
   abstract override readonly kind: VerificationErrorKind;
 }
 
-/** Required `vRPC-*` response header was absent from the signed response. */
+/**
+ * Required `vRPC-*` response header was absent from the signed response. A missing
+ * `vRPC-Signature-MLDSA` means the node or gateway does not serve ML-DSA-87 signatures.
+ */
 export class MissingHeader extends VerificationError {
   readonly kind = "MissingHeader" as const;
 
-  constructor(public readonly headerName: string) {
-    super(`Missing required header: ${headerName}`);
+  constructor(
+    public readonly headerName: string,
+    hint?: string,
+  ) {
+    super(`Missing required header: ${headerName}${hint === undefined ? "" : ` (${hint})`}`);
   }
 }
 
@@ -96,36 +102,38 @@ export class InvalidChainId extends VerificationError {
 }
 
 export interface BadSignatureContext {
-  /** `0x` + 128 lowercase hex chars (64-byte Ed25519 signature). */
-  signatureHex: string;
-  /** `0x` + 64 lowercase hex chars (32-byte Ed25519 pubkey). */
-  pubkeyHex: string;
+  /** `vRPC-Pubkey-MLDSA` of the response: `0x` + 64 lowercase hex chars. */
+  pubkeyHash: string;
+  /** `0x` + SHA-256 of the attested ML-DSA-87 key the signature was checked with. */
+  expectedPubkeyHash: string;
   /** sha256 of the 104-byte canonical pre-image, for diagnostics. */
   preImageSha256: Uint8Array;
 }
 
 /**
- * Ed25519 signature verification failed against the canonical pre-image.
+ * The ML-DSA-87 signature in `vRPC-Signature-MLDSA` does not verify against the canonical
+ * pre-image with the node's attested key, or `vRPC-Pubkey-MLDSA` names another key.
  *
- * Carries the full signing context (signature, pubkey, pre-image digest) so
- * the caller can correlate the failure with sidecar-side logs. These values
- * are public — the signature was emitted in a response header, the pubkey
- * is bound into the TDX attestation quote — so logging them is safe.
+ * Carries the key identifiers and the pre-image digest so the caller can correlate the
+ * failure with sidecar-side logs. These values are public — the key identifier was emitted
+ * in a response header, the key is bound into the TDX attestation quote — so logging them is safe.
  *
  * In Ankr Confidential RPC mode, a response cut in transit after its status was sent also fails this way.
  */
 export class BadSignature extends VerificationError {
   readonly kind = "BadSignature" as const;
-  readonly signatureHex: string;
-  readonly pubkeyHex: string;
+  readonly pubkeyHash: string;
+  readonly expectedPubkeyHash: string;
   readonly preImageSha256: Uint8Array;
 
   constructor(ctx: BadSignatureContext) {
     super(
-      `Ed25519 signature verification failed (sig=${ctx.signatureHex}, pubkey=${ctx.pubkeyHex})`,
+      ctx.pubkeyHash === ctx.expectedPubkeyHash
+        ? `ML-DSA-87 signature verification failed (pubkey sha256=${ctx.pubkeyHash})`
+        : `vRPC-Pubkey-MLDSA ${ctx.pubkeyHash} does not name the attested key ${ctx.expectedPubkeyHash}`,
     );
-    this.signatureHex = ctx.signatureHex;
-    this.pubkeyHex = ctx.pubkeyHex;
+    this.pubkeyHash = ctx.pubkeyHash;
+    this.expectedPubkeyHash = ctx.expectedPubkeyHash;
     this.preImageSha256 = ctx.preImageSha256;
   }
 }
@@ -175,11 +183,17 @@ export class InvalidNonce extends VerificationError {
   }
 }
 
-export type AttestationFailedReason = "malformed" | "pubkey-mismatch" | "check";
+export type AttestationFailedReason =
+  | "malformed"
+  | "pubkey-mismatch"
+  | "check"
+  | "report-data-version";
 
 /**
  * The attestation evidence was fetched and does not prove the node; fail closed.
  * `chkId` names the failed `CHK-*` item and is set only for `reason "check"`.
+ * `"report-data-version"`: the answer is not the version 2 attestation that binds the ML-DSA-87 and
+ * X-Wing keys (a sidecar older than 0.6.0, or a gateway that drops the `v` query parameter).
  */
 export class AttestationFailed extends VerificationError {
   readonly kind = "AttestationFailed" as const;
@@ -197,15 +211,18 @@ export class AttestationFailed extends VerificationError {
   }
 }
 
-/** A confidential response was signed by a key other than the pinned node key. */
+/**
+ * A confidential response names a signing key other than the pinned node key. Both values are
+ * `vRPC-Pubkey-MLDSA` key identifiers: `0x` + SHA-256 of an ML-DSA-87 key.
+ */
 export class ConfidentialSignerMismatch extends VerificationError {
   readonly kind = "ConfidentialSignerMismatch" as const;
 
   constructor(
-    public readonly expectedPubkey: string,
-    public readonly actualPubkey: string,
+    public readonly expectedPubkeyHash: string,
+    public readonly actualPubkeyHash: string,
   ) {
-    super(`Response signer ${actualPubkey} is not the pinned node key ${expectedPubkey}`);
+    super(`Response signer ${actualPubkeyHash} is not the pinned node key ${expectedPubkeyHash}`);
   }
 }
 

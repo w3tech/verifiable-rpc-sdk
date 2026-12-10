@@ -1,5 +1,4 @@
 import { createServer } from "node:http";
-import { x25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { AttestationError } from "@w3tech.io/dstack-verify";
 import {
@@ -10,10 +9,10 @@ import {
   mockHardwareVerifier,
   NODE_ID,
   NODE_SEED,
+  nodeKeys,
   rejectionOf,
   type TestNode,
   thrownBy,
-  x25519SecretFromSeed,
 } from "@w3tech.io/vrpc-test-support";
 import { expectNoSecrets } from "@w3tech.io/vrpc-test-support/adapter";
 import { closeServer, listen } from "@w3tech.io/vrpc-test-support/server";
@@ -46,7 +45,7 @@ const INNER_BODY = '{"jsonrpc":"2.0","id":1,"method":"eth_call","params":["senti
 const UPSTREAM_BODY = '{"jsonrpc":"2.0","id":1,"result":"sentinel-reply"}';
 const SAFE_FIELDS = new Set([
   "nodeId",
-  "pubkey",
+  "pubkeyHash",
   "composeHash",
   "durationMs",
   "kind",
@@ -134,7 +133,7 @@ const SCENARIOS: Scenario[] = [
         const normal = await context.normal();
         const headers = context.sign(normal.body, {
           seed: hexToBytes(OTHER_SEED_HEX),
-          pubkeyHex: node.pubkeyHex,
+          pubkeyHash: node.pubkeyHash,
         });
         return { ...normal, headers: { ...normal.headers, ...headers } };
       }),
@@ -205,7 +204,7 @@ const SCENARIOS: Scenario[] = [
 ];
 
 function baseSentinels(): string[] {
-  const secret = x25519SecretFromSeed(NODE_SEED);
+  const keys = nodeKeys(NODE_SEED);
   return [
     API_KEY,
     "Sentinelkey",
@@ -215,8 +214,8 @@ function baseSentinels(): string[] {
     "sentinel-reply",
     "sentinel-body",
     bytesToHex(NODE_SEED),
-    bytesToHex(secret),
-    bytesToHex(x25519.getPublicKey(secret)),
+    bytesToHex(keys.xwing.secretKey),
+    bytesToHex(keys.mldsa.secretKey.subarray(0, 64)),
   ];
 }
 
@@ -337,7 +336,7 @@ describe("logging", () => {
     }
     const ok = logger.calls.find(([event]) => event === "confidential.attest.ok")?.[1];
     expect(ok).toMatchObject({ nodeId: NODE_ID, composeHash: "deadbeef" });
-    expect(ok?.pubkey).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(ok?.pubkeyHash).toBe(nodeKeys(NODE_SEED).pubkeyHash);
   });
 
   test("no sentinel appears in any log event, error message, stack, JSON form or cause", async () => {

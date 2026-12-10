@@ -11,7 +11,6 @@ import { BHttpDecoder, decodeVli } from "bhttp-ts";
 import { describe, expect, test } from "vitest";
 import { decodeInnerResponse, encodeInnerRequest, type InnerRequest } from "../src/bhttp";
 import { InvalidInnerRequest, MalformedConfidentialResponse } from "../src/errors";
-import { nodeKeyFromEd25519 } from "../src/node-session";
 import { openResponse, sealRequest } from "../src/ohttp";
 
 const PINNED_REQUEST =
@@ -294,7 +293,7 @@ describe("decodeInnerResponse", () => {
 
   test("decodes recipient replies and rejects an informational one", async () => {
     const recipient = createRecipient(NODE_SEED);
-    const nodeKey = nodeKeyFromEd25519(recipient.ed25519PublicKey);
+    const nodeKey = recipient.encryptionPubkey;
     const roundTrip = async (
       reply: (opened: Awaited<ReturnType<typeof recipient.openRequest>>) => Promise<Uint8Array>,
     ) => {

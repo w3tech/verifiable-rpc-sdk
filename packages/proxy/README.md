@@ -5,7 +5,7 @@ change**. Stand the proxy up in your infrastructure and route your RPC traffic
 through it: any client, any language (Go, Rust, Python, curl, existing TypeScript
 apps), any backend architecture. By default (open mode) it forwards each request
 body verbatim to the configured upstream vRPC endpoint, verifies every response with
-`@w3tech.io/vrpc-core` (Ed25519 signature + attestation, fail-closed), and relays
+`@w3tech.io/vrpc-core` (ML-DSA-87 signature + attestation, fail-closed), and relays
 verified bytes back unchanged. An unverified body is never returned to the client.
 
 Docker is the intended deployment (drops in as a sidecar/service); an npx CLI is
@@ -33,8 +33,9 @@ amd64-only and has no `HEALTHCHECK` (distroless runtime, no health endpoint);
 `docker run --init` is optional — SIGTERM is already handled.
 
 The image is published to GHCR on each release tag, tagged with the bare version
-(`<version>` below, e.g. `0.4.0`, no `v`) and, for a non-prerelease version,
-`latest`. Until the package is made public, `docker login ghcr.io` is required to
+(`<version>` below, e.g. `0.5.0`, no `v`) and, for a non-prerelease version,
+`latest`. `latest` follows the newest release: 0.5.0 and later need sidecar 0.6.0 or later, so a
+proxy in front of older nodes pins `0.4.0`. Until the package is made public, `docker login ghcr.io` is required to
 pull.
 
 ## Run with npx (local)
@@ -104,7 +105,7 @@ proxy at startup.
 | `--listen` | `VRPC_PROXY_LISTEN` | `127.0.0.1:8969` | Listen `host:port` |
 | `--timeout` | `VRPC_PROXY_TIMEOUT` | `30000` | Timeout of each upstream request, attestation fetch and cloud (Phala) attestation verify call, ms. It bounds connecting, waiting for the response headers and each pause in the body; it is not a total deadline. The Phala verify call also has a fixed 10 s limit and a whole attestation a fixed 60 s limit; a larger value does not extend them |
 | `--replay-window` | `VRPC_PROXY_REPLAY_WINDOW` | core default (`60000`) | Replay window, ms |
-| `--attestation-cache-ttl` | `VRPC_PROXY_ATTESTATION_CACHE_TTL` | core default (`3600000`) | How long a verified attestation (per signing pubkey) is reused before re-attestation, ms. In Ankr Confidential RPC mode: how long the pinned node is kept |
+| `--attestation-cache-ttl` | `VRPC_PROXY_ATTESTATION_CACHE_TTL` | core default (`3600000`) | How long a verified attestation (per `vRPC-Pubkey-MLDSA` signing key) is reused before re-attestation, ms. In Ankr Confidential RPC mode: how long the pinned node is kept |
 | `--log-level` | `VRPC_PROXY_LOG_LEVEL` | `error` | `silent` (no log lines), `error` (every error response as `proxy.error`, and a failed startup attestation in Ankr Confidential RPC mode as `proxy.attestFailed`), or `debug` (adds a per-request trace and core's events). Log lines go to stderr as `[vrpc-proxy] <level> <event> {json}`; the startup banner and warnings go to stderr at every level |
 | `--max-body-bytes` | `VRPC_PROXY_MAX_BODY_BYTES` | `33554432` (32 MiB) | Request/response body cap |
 | `--confidential` | `VRPC_PROXY_CONFIDENTIAL` | off | Ankr Confidential RPC mode (see below). The flag takes no value, so it cannot turn off a mode the env var turned on. The env var accepts `1`, `true`, `0`, `false` (any case); any other value stops the proxy at startup unless `--confidential` is also passed |
@@ -152,7 +153,8 @@ request already reached the upstream). Verification failures (`BadSignature`,
 `StaleTimestamp`, `AttestationFailed`, …) and any other core error respond `502`;
 `AttestationUnavailable` (the attestation could not be fetched or checked)
 responds `503`, `504` on timeout, or `429` when the attestation endpoint answered
-`429`.
+`429`. A node on a sidecar older than 0.6.0 sends no `vRPC-Signature-MLDSA`, so
+every response from it is `MissingHeader` (`502`).
 
 In open mode, verified responses are relayed verbatim — body bytes, `Content-Encoding`, and
 `vRPC-*` headers untouched.
@@ -175,7 +177,7 @@ node, for example a failed verification or decryption, an unexpected response,
 or a gateway refusal other than `413`/`429`. A transport failure, a stale timestamp and a
 `413`/`429` refusal keep the pin. Once the pin is dropped, the next request
 attests again and may pin a different node. Every client request — JSON-RPC,
-batch or any REST path — is sealed to that node and sent to
+batch or any REST path — is sealed to that node's attested X-Wing key and sent to
 `<upstream>/confidential?node_id=<pinned node id>`. The answer is verified against the pinned
 node and decrypted before it is relayed. One proxy pins one node; run more
 proxies to scale.
@@ -203,7 +205,7 @@ in it, and the proxy relays that answer. The node's own answers
 (`application/problem+json` with a `urn:vrpc:error:*` type) are relayed with
 their status, like any other answer.
 
-The upstream nodes need a sidecar that serves the encrypted endpoint; see
+The upstream nodes need `verifiable-rpc-sidecar` 0.6.0 or later; see
 [Runtimes and versions](../core/README.md#runtimes-and-versions).
 
 Refused locally, with nothing sent upstream:

@@ -8,7 +8,7 @@ import { InvalidChainId, InvalidOption } from "./errors";
 import { type Logger, safeLogger } from "./logger";
 import { validateChainId } from "./preimage";
 import { type ConfidentialTransport, fetchTransport } from "./transport";
-import type { VerifyResponseOptions } from "./verify";
+import type { SignatureCheckOptions } from "./verify";
 import { deriveVrpcUrls, type VrpcUrls } from "./vrpc-url";
 
 /** Default pubkey-cache TTL: 1 hour in ms. */
@@ -89,7 +89,7 @@ export interface Seams {
   transport: ConfidentialTransport;
   hardwareVerifier: HardwareVerifier;
   logger: Logger | undefined;
-  verifyOptions: VerifyResponseOptions;
+  verifyOptions: SignatureCheckOptions;
 }
 
 /**

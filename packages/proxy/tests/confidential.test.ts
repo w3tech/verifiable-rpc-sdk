@@ -83,7 +83,7 @@ describe("confidential mode", () => {
     const [get] = node.requests;
     expect(get?.method).toBe("GET");
     expect(get?.path).toBe("/test_vrpc/attestation");
-    expect(get?.url).toMatch(/^[^?]*\?nonce=[0-9a-f]{64}$/);
+    expect(get?.url).toMatch(/^[^?]*\?nonce=[0-9a-f]{64}&v=2$/);
     expect(countOf(node, isPost)).toBe(0);
   });
 
@@ -109,7 +109,7 @@ describe("confidential mode", () => {
     expect(post?.headers["accept-encoding"]).toBe("identity");
     expect(post?.headers["x-api-key"]).toBe(API_KEY);
     const body = Buffer.from(post?.body ?? []);
-    expect(body.toString("hex").startsWith("00002000010002")).toBe(true);
+    expect(body.toString("hex").startsWith("01647a00010002")).toBe(true);
     expect(body.includes(Buffer.from("eth_blockNumber"))).toBe(false);
 
     expect(seen).toHaveLength(1);

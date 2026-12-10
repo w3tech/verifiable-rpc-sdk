@@ -70,12 +70,12 @@ d("integration: ethers in Ankr Confidential RPC mode against the sidecar", () =>
   });
 
   it("confidentialReady attests up front and reports the sidecar's key", async () => {
-    const { sidecar, nodeId } = stack();
+    const { nodeId } = stack();
     const p = provider({ confidential: true });
     await p.confidentialReady();
     const info = p.getConfidentialInfo();
     expect(info?.nodeId).toBe(nodeId);
-    expect(info?.pubkey.toLowerCase()).toBe(sidecar.pubkeyHex.toLowerCase());
+    expect(info?.pubkeyHash).toMatch(/^0x[0-9a-f]{64}$/);
   });
 
   it("three calls issued together travel as one sealed batch", async () => {

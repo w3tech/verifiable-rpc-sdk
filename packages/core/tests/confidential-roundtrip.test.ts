@@ -2,7 +2,6 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { createRecipient, NODE_SEED } from "@w3tech.io/vrpc-test-support";
 import { describe, expect, test } from "vitest";
 import { decodeInnerResponse, encodeInnerRequest } from "../src/bhttp";
-import { nodeKeyFromEd25519 } from "../src/node-session";
 import { openResponse, sealRequest } from "../src/ohttp";
 
 const REQUEST_BODY = '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}';
@@ -11,7 +10,7 @@ const RESPONSE_BODY = '{"jsonrpc":"2.0","id":1,"result":"0x10"}';
 describe("confidential request round trip", () => {
   test("a sealed JSON-RPC POST opens at the recipient and its sealed reply decodes", async () => {
     const recipient = createRecipient(NODE_SEED);
-    const nodeKey = nodeKeyFromEd25519(recipient.ed25519PublicKey);
+    const nodeKey = recipient.encryptionPubkey;
     const inner = await encodeInnerRequest({
       method: "POST",
       path: "/",
@@ -23,8 +22,8 @@ describe("confidential request round trip", () => {
     const sealed = await sealRequest(nodeKey, inner);
     const opened = await recipient.openRequest(sealed.body);
 
-    expect(bytesToHex(opened.hdr)).toBe("00002000010002");
-    expect(sealed.body.length).toBe(7 + 32 + inner.length + 16);
+    expect(bytesToHex(opened.hdr)).toBe("01647a00010002");
+    expect(sealed.body.length).toBe(7 + 1120 + inner.length + 16);
     expect(opened.request.method).toBe("POST");
     expect(new URL(opened.request.url).pathname).toBe("/");
     expect(opened.request.headers.get("content-type")).toBe("application/json");

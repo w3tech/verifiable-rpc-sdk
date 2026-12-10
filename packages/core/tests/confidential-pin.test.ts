@@ -28,12 +28,12 @@ describe("ready and getConfidentialInfo", () => {
 
     expect(info).toEqual({
       nodeId: NODE_ID,
-      pubkey: node.pubkeyHex,
+      pubkeyHash: node.pubkeyHash,
       composeHash: "deadbeef",
       attestedAt: info.attestedAt,
     });
-    expect(Object.keys(info).sort()).toEqual(["attestedAt", "composeHash", "nodeId", "pubkey"]);
-    expect(info.pubkey).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(Object.keys(info).sort()).toEqual(["attestedAt", "composeHash", "nodeId", "pubkeyHash"]);
+    expect(info.pubkeyHash).toMatch(/^0x[0-9a-f]{64}$/);
     expect(typeof info.attestedAt).toBe("number");
     expect(info.attestedAt).toBeGreaterThanOrEqual(before);
     expect(info.attestedAt).toBeLessThanOrEqual(after);

@@ -172,7 +172,6 @@ test.each(["no", "unknown"] as const)(
 );
 
 describe("verification failures", () => {
-  const sig = `0x${"ab".repeat(64)}`;
   const key = `0x${"cd".repeat(32)}`;
   test.each<[string, VrpcError]>([
     ["AttestationFailed", new AttestationFailed("check", "detail", { chkId: "CHK-1" })],
@@ -188,7 +187,11 @@ describe("verification failures", () => {
     ["ConfidentialSignerMismatch", new ConfidentialSignerMismatch(key, key)],
     [
       "BadSignature",
-      new BadSignature({ signatureHex: sig, pubkeyHex: key, preImageSha256: new Uint8Array(32) }),
+      new BadSignature({
+        pubkeyHash: key,
+        expectedPubkeyHash: key,
+        preImageSha256: new Uint8Array(32),
+      }),
     ],
     [
       "StaleTimestamp",

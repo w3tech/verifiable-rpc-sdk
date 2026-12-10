@@ -51,7 +51,7 @@ describe("a single call", () => {
 
     expect(server.requests.map((r) => r.method)).toEqual(["GET", "POST"]);
     const [get, post] = server.requests;
-    expect(get?.url).toMatch(/^\/eth_vrpc\/attestation\?nonce=[0-9a-f]{64}$/);
+    expect(get?.url).toMatch(/^\/eth_vrpc\/attestation\?nonce=[0-9a-f]{64}&v=2$/);
     expect(post?.url).toBe(`/eth_vrpc/confidential?node_id=${NODE_ID}`);
     expect(post?.headers["content-type"]).toBe("message/ohttp-req");
     for (const request of server.requests) expect(request.headers["x-api-key"]).toBe(KEY);
@@ -466,7 +466,7 @@ describe("transport value", () => {
 
     expect(client.transport.getConfidentialInfo()).toBeUndefined();
     const info = await client.transport.ready();
-    expect(info).toMatchObject({ nodeId: NODE_ID, pubkey: node.pubkeyHex });
+    expect(info).toMatchObject({ nodeId: NODE_ID, pubkeyHash: node.pubkeyHash });
     expect(client.transport.getConfidentialInfo()).toEqual(info);
     await client.transport.ready();
 

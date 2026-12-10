@@ -10,12 +10,12 @@
 import { createServer, request as httpRequest } from "node:http";
 import type { Socket } from "node:net";
 import * as zlib from "node:zlib";
-import { verifyAsync } from "@noble/ed25519";
-import { buildPreImage } from "@w3tech.io/vrpc-core";
+import { verifyResponse } from "@w3tech.io/vrpc-core";
 import {
   attestationStub,
   mockHardwareVerifier,
-  TEST_PUBKEY_HEX,
+  nodeKeys,
+  TEST_PUBKEY_HASH,
 } from "@w3tech.io/vrpc-test-support";
 import { closeServer, listen } from "@w3tech.io/vrpc-test-support/server";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
@@ -74,23 +74,22 @@ describe("proxy pipeline", () => {
     expect(res.status).toBe(200);
     expect(res.body.toString()).toBe(plaintext);
 
-    // vRPC-* passthrough (R4): pubkey/nodeid exact, signature re-verifiable
+    // vRPC-* passthrough: key identifier and node id exact, signature re-verifiable
     // client-side over the relayed headers + body.
-    expect(res.headers["vrpc-pubkey"]).toBe(TEST_PUBKEY_HEX);
+    expect(res.headers["vrpc-pubkey-mldsa"]).toBe(TEST_PUBKEY_HASH);
     expect(res.headers["vrpc-nodeid"]).toBe("node-test");
-    const sigHeader = res.headers["vrpc-signature"] as string;
-    const tsHeader = res.headers["vrpc-timestamp"] as string;
-    expect(sigHeader).toMatch(/^0x[0-9a-f]{128}$/);
-    const preImage = buildPreImage(
-      TEST_CHAIN_ID,
-      Buffer.from(RPC_REQUEST),
-      res.body,
-      BigInt(tsHeader),
+    expect(res.headers["vrpc-signature-mldsa"]).toMatch(/^[A-Za-z0-9+/]{6170}==$/);
+    const relayed = Object.fromEntries(
+      Object.entries(res.headers).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
     );
-    const signature = Uint8Array.from(Buffer.from(sigHeader.slice(2), "hex"));
     await expect(
-      verifyAsync(signature, preImage, Buffer.from(TEST_PUBKEY_HEX.slice(2), "hex")),
-    ).resolves.toBe(true);
+      verifyResponse(Buffer.from(RPC_REQUEST), res.body, relayed, {
+        chainId: TEST_CHAIN_ID,
+        pubkey: nodeKeys().mldsa.publicKey,
+      }),
+    ).resolves.toMatchObject({ verification: { pubkeyHash: TEST_PUBKEY_HASH } });
   });
 
   test("happyPathGzipRelaysExactCompressedBytes", async () => {
@@ -162,6 +161,13 @@ describe("proxy pipeline", () => {
     expect(errorOf(res)).toMatchObject({ status: 502, kind: "MissingHeader" });
   });
 
+  test("droppedMldsaHeaderFailsClosedAndNamesTheCause", async () => {
+    const { url } = await startProxy({ tamper: "drop-mldsa-header" });
+    const res = await post(url, RPC_REQUEST);
+    expect(errorOf(res)).toMatchObject({ status: 502, kind: "MissingHeader" });
+    expect(errorOf(res).message).toContain("does not serve ML-DSA-87 signatures");
+  });
+
   test("staleTimestampFailsClosedWithStaleTimestamp", async () => {
     const { url } = await startProxy({ tamper: "stale-timestamp" });
     const res = await post(url, RPC_REQUEST);
@@ -175,8 +181,12 @@ describe("proxy pipeline", () => {
     },
     { name: "a repeated vRPC-NodeId", extraHeaders: { "vrpc-nodeid": ["n1", "n2"] } },
     {
-      name: "a repeated vRPC-Signature",
-      extraHeaders: { "vrpc-signature": `0x${"ab".repeat(64)}` },
+      name: "a repeated vRPC-Signature-MLDSA",
+      extraHeaders: { "vrpc-signature-mldsa": `${"A".repeat(6170)}==` },
+    },
+    {
+      name: "a repeated vRPC-Pubkey-MLDSA",
+      extraHeaders: { "vrpc-pubkey-mldsa": `0x${"ab".repeat(32)}` },
     },
   ])("$name fails closed with MalformedHeader", async ({ extraHeaders }) => {
     const { url } = await startProxy({ extraHeaders });

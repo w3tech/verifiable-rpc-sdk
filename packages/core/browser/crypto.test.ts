@@ -1,51 +1,23 @@
-import type { CipherSuite } from "@hpke/core";
+import { DhkemX25519HkdfSha256 } from "@hpke/core";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
-import { createRecipient, hideX25519, NODE_SEED } from "@w3tech.io/vrpc-test-support";
-import libsodium from "@w3tech.io/vrpc-test-support/vectors/ed25519-to-x25519.json";
-import cfrg from "@w3tech.io/vrpc-test-support/vectors/hpke-cfrg-mode0-x25519-sha256-aes256gcm.json";
+import { createRecipient, hideX25519, NODE_SEED, nodeKeys } from "@w3tech.io/vrpc-test-support";
 import rfc9292 from "@w3tech.io/vrpc-test-support/vectors/rfc9292-section5.json";
 import appendixA from "@w3tech.io/vrpc-test-support/vectors/rfc9458-appendix-a.json";
 import sidecar from "@w3tech.io/vrpc-test-support/vectors/sidecar-confidential.json";
+import mldsa from "@w3tech.io/vrpc-test-support/vectors/sidecar-mldsa87.json";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { decodeInnerResponse, encodeInnerRequest } from "../src/bhttp";
-import { MalformedConfidentialResponse } from "../src/errors";
-import { nodeKeyFromEd25519 } from "../src/node-session";
-import {
-  createSuite,
-  nativeX25519Works,
-  openResponse,
-  type ResponseOpener,
-  seal,
-  sealRequest,
-  selectKem,
-} from "../src/ohttp";
+import { BadSignature, MalformedConfidentialResponse } from "../src/errors";
+import { createSuite, openResponse, type ResponseOpener, seal, sealRequest } from "../src/ohttp";
+import { reportDataV2Binding } from "../src/post-quantum";
+import { verifyResponse } from "../src/verify";
 
 const REQUEST_BODY = '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}';
 const RESPONSE_BODY = '{"jsonrpc":"2.0","id":1,"result":"0x10"}';
 const utf8 = new TextEncoder();
 
-interface CfrgOutput {
-  enc: string;
-  ciphertexts: string[];
-}
-
-async function runCfrgSender(suite: CipherSuite): Promise<CfrgOutput> {
-  const recipientPublicKey = await suite.kem.deserializePublicKey(hexToBytes(cfrg.pkRm));
-  const context = await suite.createSenderContext({
-    recipientPublicKey,
-    info: hexToBytes(cfrg.info),
-    ekm: hexToBytes(cfrg.ikmE),
-  });
-  const ciphertexts: string[] = [];
-  for (const encryption of cfrg.encryptions) {
-    const ct = await context.seal(hexToBytes(encryption.pt), hexToBytes(encryption.aad));
-    ciphertexts.push(bytesToHex(new Uint8Array(ct)));
-  }
-  return { enc: bytesToHex(new Uint8Array(context.enc)), ciphertexts };
-}
-
-function sidecarEnvelope(name: string): (typeof sidecar.envelopes)[number] {
-  const found = sidecar.envelopes.find((candidate) => candidate.name === name);
+function sidecarEnvelope(name: string): (typeof sidecar.xwing_envelopes)[number] {
+  const found = sidecar.xwing_envelopes.find((candidate) => candidate.name === name);
   if (found === undefined) throw new Error(`missing envelope ${name}`);
   return found;
 }
@@ -66,40 +38,6 @@ describe("in a browser without WebCrypto X25519", () => {
     expect(navigator.userAgent).toContain("Chrome");
   });
 
-  test("the probe fails and selection falls back to JS", async () => {
-    expect(await nativeX25519Works()).toBe(false);
-    expect(await selectKem()).toBe("js");
-  });
-
-  test("the JS KEM reproduces the CFRG HPKE vector", async () => {
-    expect(await runCfrgSender(createSuite("js"))).toEqual({
-      enc: cfrg.enc,
-      ciphertexts: cfrg.encryptions.map((encryption) => encryption.ct),
-    });
-  });
-
-  test("RFC 9458 Appendix A seals byte-exact and opens the encapsulated response", async () => {
-    const suite = createSuite("js", 0x0001);
-    const ekm = {
-      privateKey: await suite.kem.importKey("raw", hexToBytes(appendixA.skE).slice().buffer, false),
-      publicKey: await suite.kem.importKey("raw", hexToBytes(appendixA.pkE).slice().buffer, true),
-    };
-    const gatewayKey = hexToBytes(appendixA.keyConfig).subarray(3, 35);
-
-    const sealed = await seal(suite, 1, gatewayKey, hexToBytes(appendixA.request), ekm);
-
-    expect(bytesToHex(sealed.body)).toBe(appendixA.encapsulatedRequest);
-    const secret = await sealed.opener.context.export(utf8.encode("message/bhttp response"), 16);
-    expect(bytesToHex(new Uint8Array(secret))).toBe(appendixA.secret);
-    const response = await openResponse(sealed.opener, hexToBytes(appendixA.encapsulatedResponse));
-    expect(bytesToHex(response)).toBe(appendixA.response);
-  });
-
-  test("converts the libsodium vector key", () => {
-    const nodeKey = nodeKeyFromEd25519(hexToBytes(libsodium.ed25519PublicKey));
-    expect(bytesToHex(nodeKey)).toBe(libsodium.x25519PublicKey);
-  });
-
   test("decodes RFC 9292 Figure 13 and rejects Figure 11", async () => {
     const response = await decodeInnerResponse(hexToBytes(rfc9292.figure13KnownLengthResponse));
     expect(response.status).toBe(200);
@@ -115,8 +53,8 @@ describe("in a browser without WebCrypto X25519", () => {
     expect((error as MalformedConfidentialResponse).reason).toBe("framing");
   });
 
-  test("the sidecar post-json-rpc vector encodes and its response opens and decodes", async () => {
-    const vector = sidecarEnvelope("post-json-rpc");
+  test("the sidecar X-Wing vector encodes and its response opens and decodes", async () => {
+    const vector = sidecarEnvelope("xwing-post-json-rpc");
     const bytes = await encodeInnerRequest({
       method: vector.request.method,
       path: vector.request.path,
@@ -125,8 +63,8 @@ describe("in a browser without WebCrypto X25519", () => {
     });
     expect(bytesToHex(bytes)).toBe(vector.bhttp_request);
 
-    const suite = createSuite("js");
-    const recipientKey = await suite.kem.importKey("raw", hexToBytes(vector.skR).buffer, false);
+    const suite = createSuite();
+    const recipientKey = await suite.kem.deserializePrivateKey(hexToBytes(vector.skR).buffer);
     const context = await suite.createRecipientContext({
       recipientKey,
       enc: hexToBytes(vector.enc),
@@ -146,7 +84,6 @@ describe("in a browser without WebCrypto X25519", () => {
 
   test("a sealed JSON-RPC POST opens at the recipient and its sealed reply decodes", async () => {
     const recipient = createRecipient(NODE_SEED);
-    const nodeKey = nodeKeyFromEd25519(recipient.ed25519PublicKey);
     const inner = await encodeInnerRequest({
       method: "POST",
       path: "/",
@@ -155,11 +92,11 @@ describe("in a browser without WebCrypto X25519", () => {
       body: utf8.encode(REQUEST_BODY),
     });
 
-    const sealed = await sealRequest(nodeKey, inner);
+    const sealed = await sealRequest(recipient.encryptionPubkey, inner);
     const opened = await recipient.openRequest(sealed.body);
 
-    expect(bytesToHex(opened.hdr)).toBe("00002000010002");
-    expect(sealed.body.length).toBe(7 + 32 + inner.length + 16);
+    expect(bytesToHex(opened.hdr)).toBe("01647a00010002");
+    expect(sealed.body.length).toBe(7 + 1120 + inner.length + 16);
     expect(opened.request.method).toBe("POST");
     expect(new URL(opened.request.url).pathname).toBe("/");
     expect(opened.request.headers.get("content-type")).toBe("application/json");
@@ -179,14 +116,55 @@ describe("in a browser without WebCrypto X25519", () => {
 });
 
 describe("in a browser with WebCrypto X25519", () => {
-  test("selection picks native X25519", async () => {
-    expect(await selectKem()).toBe("native");
+  test("RFC 9458 Appendix A seals byte-exact and opens the encapsulated response", async () => {
+    const suite = createSuite(new DhkemX25519HkdfSha256(), 0x0001);
+    const ekm = {
+      privateKey: await suite.kem.importKey("raw", hexToBytes(appendixA.skE).slice().buffer, false),
+      publicKey: await suite.kem.importKey("raw", hexToBytes(appendixA.pkE).slice().buffer, true),
+    };
+    const gatewayKey = hexToBytes(appendixA.keyConfig).subarray(3, 35);
+
+    const sealed = await seal(suite, 1, gatewayKey, hexToBytes(appendixA.request), ekm);
+
+    expect(bytesToHex(sealed.body)).toBe(appendixA.encapsulatedRequest);
+    const secret = await sealed.opener.context.export(utf8.encode("message/bhttp response"), 16);
+    expect(bytesToHex(new Uint8Array(secret))).toBe(appendixA.secret);
+    const response = await openResponse(sealed.opener, hexToBytes(appendixA.encapsulatedResponse));
+    expect(bytesToHex(response)).toBe(appendixA.response);
+  });
+});
+
+describe("the sidecar's ML-DSA-87 vector in a browser", () => {
+  const keys = nodeKeys(hexToBytes(mldsa.seed));
+  const verify = (signature: string) =>
+    verifyResponse(
+      utf8.encode(mldsa.request),
+      utf8.encode(mldsa.response),
+      {
+        "vRPC-Signature-MLDSA": signature,
+        "vRPC-Pubkey-MLDSA": `0x${mldsa.pubkey_sha256}`,
+        "vRPC-Timestamp": String(mldsa.timestamp_ms),
+      },
+      { chainId: mldsa.chain_id, pubkey: keys.mldsa.publicKey, nowMs: BigInt(mldsa.timestamp_ms) },
+    );
+
+  test("the signature verifies and the version 2 binding matches", async () => {
+    const pair = await verify(mldsa.signature_base64);
+    expect(pair.verification.pubkeyHash).toBe(`0x${mldsa.pubkey_sha256}`);
+    const [vector] = sidecar.report_data_v2;
+    if (vector === undefined) throw new Error("missing report data vector");
+    const binding = reportDataV2Binding(
+      hexToBytes(vector.mldsa_pubkey),
+      hexToBytes(vector.xwing_pubkey),
+    );
+    expect(`${binding.slice(2)}${vector.user_nonce}`).toBe(vector.report_data);
   });
 
-  test("the native KEM produces the same CFRG bytes as the JS KEM", async () => {
-    const js = await runCfrgSender(createSuite("js"));
-    const native = await runCfrgSender(createSuite("native"));
-    expect(js.enc).toBe(cfrg.enc);
-    expect(native).toEqual(js);
+  test("a flipped signature byte does not verify", async () => {
+    const bytes = Uint8Array.from(atob(mldsa.signature_base64), (c) => c.charCodeAt(0));
+    bytes[10] = (bytes[10] ?? 0) ^ 0x01;
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    await expect(verify(btoa(binary))).rejects.toBeInstanceOf(BadSignature);
   });
 });

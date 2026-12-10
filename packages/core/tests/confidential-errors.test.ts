@@ -169,8 +169,11 @@ const rows: Row[] = [
   row("302 message/ohttp-res", UnexpectedResponse, "unknown", "drop", {
     answer: () => plain(302, "message/ohttp-res"),
   }),
-  row("no vRPC-Signature", MissingHeader, "unknown", "drop", {
-    answer: edited(({ headers: { "vRPC-Signature": _, ...headers }, ...a }) => ({ ...a, headers })),
+  row("no vRPC-Signature-MLDSA", MissingHeader, "unknown", "drop", {
+    answer: edited(({ headers: { "vRPC-Signature-MLDSA": _, ...headers }, ...a }) => ({
+      ...a,
+      headers,
+    })),
   }),
   row("vRPC-Timestamp x", MalformedHeader, "unknown", "drop", {
     answer: edited((a) => ({ ...a, headers: { ...a.headers, "vRPC-Timestamp": "x" } })),

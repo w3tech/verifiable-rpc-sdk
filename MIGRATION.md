@@ -2,11 +2,12 @@
 
 Both adapters are **one-line swaps**. You keep your existing ethers `Provider` /
 viem `Client` API surface unchanged; every HTTP JSON-RPC response now arrives
-Ed25519-verified over its raw content-decoded bytes before the value reaches
+ML-DSA-87-verified over its raw content-decoded bytes before the value reaches
 your code. A verification failure is always thrown, never silently passed
 through.
 
-Upgrading from 0.3.2? See [Upgrading from 0.3 to 0.4](#upgrading-from-03-to-04).
+Upgrading from 0.4? See [Upgrading from 0.4 to 0.5](#upgrading-from-04-to-05). From 0.3.2, read
+[Upgrading from 0.3 to 0.4](#upgrading-from-03-to-04) first.
 
 Before you rely on the signature, read the README's
 [What is verified / What is NOT verified](./README.md#what-is-verified--and-what-is-not)
@@ -259,6 +260,60 @@ try {
 > surfaces it as `RpcRequestError` (mapped by code), and ethers surfaces it as a
 > normal JSON-RPC error — verification only gates the signature, not the RPC
 > result semantics.
+
+## Upgrading from 0.4 to 0.5
+
+0.5 speaks only the post-quantum contract of the vRPC sidecar 0.6.0: ML-DSA-87 response
+signatures, the version 2 attestation and X-Wing for Ankr Confidential RPC. It does not talk to
+nodes older than 0.6.0; for those, stay on 0.4.x. The ethers, viem and proxy APIs are unchanged.
+
+### Version gate
+
+| | 0.4 | 0.5 |
+| --- | --- | --- |
+| Sidecar | 0.5.0 or later (Ankr Confidential RPC: 0.5.2) | 0.6.0 or later |
+| Response signature | Ed25519 in `vRPC-Signature`, key in `vRPC-Pubkey` | ML-DSA-87 (FIPS 204) in `vRPC-Signature-MLDSA`, key named by its SHA-256 in `vRPC-Pubkey-MLDSA`; the Ed25519 headers are ignored |
+| Attestation | `/attestation?nonce=<hex>`, binds the Ed25519 key | `/attestation?nonce=<hex>&v=2`, binds the ML-DSA-87 and X-Wing keys |
+| Ankr Confidential RPC | HPKE DHKEM(X25519), `key_id` 0 | HPKE X-Wing (KEM `0x647a`), `key_id` 1 |
+
+Against a node or gateway that does not serve the 0.6.0 contract, every call fails closed:
+
+- A response without `vRPC-Signature-MLDSA` is `MissingHeader` naming that header; its message
+  says the node or gateway does not serve ML-DSA-87 signatures.
+- A version 1 attestation answer, for example from a gateway that drops the `v` parameter, is
+  `AttestationFailed` with `reason: "report-data-version"`.
+
+### @w3tech.io/vrpc-core
+
+The error changes apply to the same classes re-exported by
+`@w3tech.io/vrpc-core/errors`, `@w3tech.io/vrpc-ethers` and `@w3tech.io/vrpc-viem`.
+
+| 0.4 | 0.5 | What to do |
+| --- | --- | --- |
+| `verifyResponse(req, res, headers, { chainId })` checks Ed25519 with the key in `vRPC-Pubkey` | `verifyResponse(req, res, headers, { chainId, pubkey })` checks ML-DSA-87 with `pubkey`, the 2592-byte key of a version 2 attestation you verified | Pass the attested key, or use `TrustedVerifier`, which attests for you |
+| `VerifiedPair.verification.signatureHex`, `.pubkeyHex` | `.pubkeyHash`: `vRPC-Pubkey-MLDSA`, `0x` + SHA-256 of the ML-DSA-87 key | Read `pubkeyHash` |
+| `BadSignature.signatureHex`, `.pubkeyHex` | `.pubkeyHash`, `.expectedPubkeyHash` | Read the new fields |
+| `ConfidentialSignerMismatch.expectedPubkey`, `.actualPubkey` | `.expectedPubkeyHash`, `.actualPubkeyHash` | Read the new fields |
+| `ConfidentialInfo.pubkey`: the Ed25519 key | `ConfidentialInfo.pubkeyHash`: `0x` + SHA-256 of the ML-DSA-87 key | Read `pubkeyHash` |
+| `Attestation.pubkey`: the Ed25519 key | `Attestation.pubkey`: the ML-DSA-87 key; new `encryptionPubkey` (X-Wing) and `reportDataVersion: 2` | Read the new fields |
+| `fetchAttestation` sends `?nonce=<hex>` | Sends `?nonce=<hex>&v=2` and rejects a version 1 answer with `AttestationFailed` | Nothing |
+| `AttestationFailedReason` | Adds `"report-data-version"` | Handle it where you match on `reason` |
+| `isSignedVrpcResponse` is true for `vRPC-Signature` | True for `vRPC-Signature-MLDSA` or `vRPC-Signature` | Nothing |
+| Depends on `@noble/ed25519` | No longer; the bundled code adds `@hpke/hybridkem-x-wing` and `mlkem` and drops `@hpke/dhkem-x25519` | Nothing; see [docs/dependencies.md](./docs/dependencies.md) |
+
+### Behaviour changes
+
+- `TrustedVerifier` caches attested keys by `vRPC-Pubkey-MLDSA` and attests again for an
+  identifier it has not seen; the SHA-256 of the attested key must equal it, else
+  `AttestationFailed` with `reason: "pubkey-mismatch"`. Only keys of a version 2 quote over a fresh
+  nonce are cached.
+- The signature is checked after the attestation, because the key comes from it: a response whose
+  body was changed in transit now costs one attestation on a cache miss before it fails as
+  `BadSignature`. A response without the ML-DSA-87 headers still fails before any attestation.
+- `vrpc-proxy` follows core: it verifies ML-DSA-87 and attests with `v=2`. Its configuration is
+  unchanged.
+- The `ghcr.io/w3tech/vrpc-proxy:latest` image moves to 0.5.0 when 0.5.0 is released. To keep a
+  proxy in front of nodes older than 0.6.0, pin the image to `0.4.0`.
 
 ## Upgrading from 0.3 to 0.4
 

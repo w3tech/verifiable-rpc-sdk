@@ -2,18 +2,19 @@ import { rejectionOf } from "@w3tech.io/vrpc-test-support";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { fetchAttestation } from "../src/attestation";
-import { InvalidNonce } from "../src/errors";
+import { AttestationFailed, InvalidNonce } from "../src/errors";
 
 const TEST_URL = "http://test.local:8545";
 const TEST_ATTESTATION_URL = `${TEST_URL}/attestation`;
 const MiB = 1_048_576;
 const CHUNK = 65_536;
 
+const MLDSA_PUBKEY = `0x${"11".repeat(2592)}`;
+const XWING_PUBKEY = `0x${"22".repeat(1216)}`;
+
 /**
- * Canonical hand-crafted golden fixture — mirrors the sidecar's Rust unit
- * test `attestation_response_nests_sdk_quote_and_renames_compose_hash`
- * byte-for-byte. The integration suite captures a real-simulator fixture
- * separately (`tests/fixtures/attestation-v0.1.0.json`).
+ * Hand-crafted version 2 answer in the sidecar's shape. The integration suite captures a
+ * real-simulator fixture separately (`tests/fixtures/attestation-v0.6.0.json`).
  */
 const GOLDEN_FIXTURE = {
   quote: {
@@ -22,7 +23,9 @@ const GOLDEN_FIXTURE = {
     report_data: "08090a0b",
     vm_config: "",
   },
-  pubkey: "0x0000000000000000000000000000000000000000000000000000000000000000",
+  pubkey: MLDSA_PUBKEY,
+  encryptionPubkey: XWING_PUBKEY,
+  reportDataVersion: 2,
   composeHash: "deadbeef",
   app_compose: '{"manifest_version":2,"name":"demo"}',
 };
@@ -84,9 +87,9 @@ describe("fetchAttestation", () => {
   const NONCE_HEX = `deadbeef${"00".repeat(27)}ff`;
 
   test.each([
-    { nodeId: undefined, query: `?nonce=${NONCE_HEX}` },
-    { nodeId: "node-1", query: `?nonce=${NONCE_HEX}&node_id=node-1` },
-    { nodeId: "region/node 7", query: `?nonce=${NONCE_HEX}&node_id=region%2Fnode%207` },
+    { nodeId: undefined, query: `?nonce=${NONCE_HEX}&v=2` },
+    { nodeId: "node-1", query: `?nonce=${NONCE_HEX}&v=2&node_id=node-1` },
+    { nodeId: "region/node 7", query: `?nonce=${NONCE_HEX}&v=2&node_id=region%2Fnode%207` },
   ])("GETs $query with the caller's headers", async ({ nodeId, query }) => {
     const state = installMockFetch(GOLDEN_FIXTURE);
     await fetchAttestation({
@@ -112,10 +115,35 @@ describe("fetchAttestation", () => {
         report_data: "08090a0b",
         vm_config: "",
       },
-      pubkey: "0x0000000000000000000000000000000000000000000000000000000000000000",
+      pubkey: MLDSA_PUBKEY,
+      encryptionPubkey: XWING_PUBKEY,
+      reportDataVersion: 2,
       composeHash: "deadbeef",
       app_compose: '{"manifest_version":2,"name":"demo"}',
     });
+  });
+
+  test("a version 1 answer is AttestationFailed report-data-version", async () => {
+    const { encryptionPubkey: _e, reportDataVersion: _v, ...v1 } = GOLDEN_FIXTURE;
+    installMockFetch({ ...v1, pubkey: `0x${"00".repeat(32)}` });
+    const caught = await rejectionOf(
+      fetchAttestation({ attestationUrl: TEST_ATTESTATION_URL, nonce: new Uint8Array(32) }),
+    );
+    expect(caught).toBeInstanceOf(AttestationFailed);
+    expect(caught).toMatchObject({ reason: "report-data-version" });
+  });
+
+  test.each([
+    { field: "pubkey", value: `0x${"11".repeat(2591)}` },
+    { field: "encryptionPubkey", value: `0x${"22".repeat(1217)}` },
+    { field: "encryptionPubkey", value: 7 },
+  ])("a $field of the wrong length or type is malformed", async ({ field, value }) => {
+    installMockFetch({ ...GOLDEN_FIXTURE, [field]: value });
+    const caught = await rejectionOf(
+      fetchAttestation({ attestationUrl: TEST_ATTESTATION_URL, nonce: new Uint8Array(32) }),
+    );
+    expect(caught).toBeInstanceOf(AttestationFailed);
+    expect(caught).toMatchObject({ reason: "malformed" });
   });
 
   test("appComposeDefaultsToEmptyWhenAbsent", async () => {

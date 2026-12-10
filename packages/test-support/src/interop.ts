@@ -61,7 +61,8 @@ interface Relay {
 
 interface InteropSidecar {
   url: string;
-  pubkeyHex: string;
+  /** The legacy Ed25519 `vRPC-Pubkey` the sidecar logs at boot. */
+  ed25519Pubkey: string;
   kill(): Promise<void>;
 }
 
@@ -198,9 +199,9 @@ async function spawnSidecar(
   proc.stdout?.on("data", capture);
   proc.stderr?.on("data", capture);
 
-  let pubkeyHex: string;
+  let ed25519Pubkey: string;
   try {
-    pubkeyHex = await waitForMatch(
+    ed25519Pubkey = await waitForMatch(
       captured,
       /signing_pubkey=(?:")?(0x[0-9a-fA-F]{64})(?:")?/,
       15_000,
@@ -212,7 +213,7 @@ async function spawnSidecar(
     const output = captured.join("").slice(-2_000);
     throw new Error(`sidecar boot failed: ${(err as Error).message}\n${output}`);
   }
-  return { url: `http://127.0.0.1:${port}`, pubkeyHex, kill: () => stopProcess(proc) };
+  return { url: `http://127.0.0.1:${port}`, ed25519Pubkey, kill: () => stopProcess(proc) };
 }
 
 async function spawnEchoUpstream(): Promise<EchoUpstream> {

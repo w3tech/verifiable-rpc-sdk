@@ -269,7 +269,7 @@ describe("outer wire", () => {
         "content-length",
       ]),
     );
-    expect(get.url).toMatch(/^[^?]*\?nonce=[0-9a-f]{64}$/);
+    expect(get.url).toMatch(/^[^?]*\?nonce=[0-9a-f]{64}&v=2$/);
     expect(post.url).toBe(`${post.path}?node_id=${NODE_ID}`);
     expect(post.headers["content-type"]).toBe("message/ohttp-req");
     for (const record of node.requests) {

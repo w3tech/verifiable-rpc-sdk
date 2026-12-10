@@ -5,9 +5,16 @@
 // already covers. The adapter WIRING proper is covered by the transport suite.
 
 import { BadSignature, MissingHeader, verifyResponse } from "@w3tech.io/vrpc-core";
-import { CHAIN_ID, signedJsonHeaders, WIDE_WINDOW } from "@w3tech.io/vrpc-test-support";
+import {
+  CHAIN_ID,
+  nodeKeys,
+  signedJsonHeaders,
+  TEST_PUBKEY_HASH,
+  WIDE_WINDOW,
+} from "@w3tech.io/vrpc-test-support";
 import { describe, expect, test } from "vitest";
 
+const PUBKEY = nodeKeys().mldsa.publicKey;
 const REQUEST_BYTES = new TextEncoder().encode(
   JSON.stringify({
     jsonrpc: "2.0",
@@ -25,11 +32,11 @@ describe("offline fixture scaffold (viem)", () => {
     const headers = signedJsonHeaders(CHAIN_ID, REQUEST_BYTES, RESPONSE_BYTES);
     const pair = await verifyResponse(REQUEST_BYTES, RESPONSE_BYTES, headers, {
       chainId: CHAIN_ID,
+      pubkey: PUBKEY,
       replayWindowMs: WIDE_WINDOW,
     });
     expect(pair.responseBytes).toEqual(RESPONSE_BYTES);
-    expect(pair.verification.signatureHex).toMatch(/^0x[0-9a-f]{128}$/);
-    expect(pair.verification.pubkeyHex).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(pair.verification.pubkeyHash).toBe(TEST_PUBKEY_HASH);
   });
 
   test("wrong signing chain id rejects with BadSignature", async () => {
@@ -37,6 +44,7 @@ describe("offline fixture scaffold (viem)", () => {
     await expect(
       verifyResponse(REQUEST_BYTES, RESPONSE_BYTES, headers, {
         chainId: CHAIN_ID,
+        pubkey: PUBKEY,
         replayWindowMs: WIDE_WINDOW,
       }),
     ).rejects.toBeInstanceOf(BadSignature);
@@ -48,7 +56,7 @@ describe("offline fixture scaffold (viem)", () => {
         REQUEST_BYTES,
         RESPONSE_BYTES,
         { "content-type": "application/json" },
-        { chainId: CHAIN_ID, replayWindowMs: WIDE_WINDOW },
+        { chainId: CHAIN_ID, pubkey: PUBKEY, replayWindowMs: WIDE_WINDOW },
       ),
     ).rejects.toBeInstanceOf(MissingHeader);
   });

@@ -40,7 +40,7 @@ describe("LazyConfidentialClient", () => {
 
     expect(responses.every((response) => response.status === 200)).toBe(true);
     expect(node.attestations()).toBe(1);
-    expect(info.pubkey).toBe(node.pubkeyHex);
+    expect(info.pubkeyHash).toBe(node.pubkeyHash);
     expect(client.getConfidentialInfo()).toEqual(info);
   });
 

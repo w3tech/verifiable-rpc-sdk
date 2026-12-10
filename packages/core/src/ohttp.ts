@@ -7,20 +7,19 @@ import {
   Aes256Gcm,
   CipherSuite,
   HkdfSha256,
-  DhkemX25519HkdfSha256 as NativeX25519,
+  type KemInterface,
   type SenderContext,
   type SenderContextParams,
 } from "@hpke/core";
-import { DhkemX25519HkdfSha256 as JsX25519 } from "@hpke/dhkem-x25519";
+import { XWing } from "@hpke/hybridkem-x-wing";
 import { extract } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, concatBytes, hexToBytes } from "@noble/hashes/utils.js";
+import { concatBytes } from "@noble/hashes/utils.js";
 
 import { ConfidentialDecryptFailed, MalformedConfidentialResponse } from "./errors";
 
-export type KemChoice = "native" | "js";
-
-const CONTRACT_KEY_ID = 0x00;
+// The sidecar's X-Wing suite: KEM 0x647a, HKDF-SHA256, AES-256-GCM.
+const XWING_KEY_ID = 0x01;
 
 const utf8 = new TextEncoder();
 const EMPTY = new Uint8Array(0);
@@ -40,50 +39,18 @@ export interface SealedRequest {
   readonly opener: ResponseOpener;
 }
 
-export function createSuite(kem: KemChoice, aeadId: 0x0001 | 0x0002 = 0x0002): CipherSuite {
+export function createSuite(
+  kem: KemInterface = new XWing(),
+  aeadId: 0x0001 | 0x0002 = 0x0002,
+): CipherSuite {
   return new CipherSuite({
-    kem: kem === "native" ? new NativeX25519() : new JsX25519(),
+    kem,
     kdf: new HkdfSha256(),
     aead: aeadId === 0x0001 ? new Aes128Gcm() : new Aes256Gcm(),
   });
 }
 
-// CFRG HPKE test vector for this suite (mode 0): the native KEM must open its first encryption.
-const PROBE_IKM_R = "dac33b0e9db1b59dbbea58d59a14e7b5896e9bdf98fad6891e99d1686492b9ee";
-const PROBE_ENC = "6c93e09869df3402d7bf231bf540fadd35cd56be14f97178f0954db94b7fc256";
-const PROBE_INFO = "4f6465206f6e2061204772656369616e2055726e";
-const PROBE_CT =
-  "e5d84cd531cfb583096e7cfa9641bd3079cf3a91cda813c52deb5f512be9931980a41de125a925cdad859d5b7a";
-const PROBE_AAD = "436f756e742d30";
-const PROBE_PT = "4265617574792069732074727574682c20747275746820626561757479";
-
-export async function nativeX25519Works(): Promise<boolean> {
-  try {
-    const suite = createSuite("native");
-    await suite.kem.generateKeyPair();
-    const recipientKey = await suite.kem.deriveKeyPair(hexToBytes(PROBE_IKM_R));
-    const context = await suite.createRecipientContext({
-      recipientKey,
-      enc: hexToBytes(PROBE_ENC),
-      info: hexToBytes(PROBE_INFO),
-    });
-    const pt = await context.open(hexToBytes(PROBE_CT), hexToBytes(PROBE_AAD));
-    return bytesToHex(new Uint8Array(pt)) === PROBE_PT;
-  } catch {
-    return false;
-  }
-}
-
-export async function selectKem(): Promise<KemChoice> {
-  return (await nativeX25519Works()) ? "native" : "js";
-}
-
-let contractSuitePromise: Promise<CipherSuite> | undefined;
-
-function contractSuite(): Promise<CipherSuite> {
-  contractSuitePromise ??= selectKem().then((kem) => createSuite(kem));
-  return contractSuitePromise;
-}
+let contractSuite: CipherSuite | undefined;
 
 function u16(value: number): [number, number] {
   return [(value >> 8) & 0xff, value & 0xff];
@@ -116,7 +83,8 @@ export async function sealRequest(
   nodeKey: Uint8Array,
   bhttpRequest: Uint8Array,
 ): Promise<SealedRequest> {
-  return seal(await contractSuite(), CONTRACT_KEY_ID, nodeKey, bhttpRequest);
+  contractSuite ??= createSuite();
+  return seal(contractSuite, XWING_KEY_ID, nodeKey, bhttpRequest);
 }
 
 export async function openResponse(opener: ResponseOpener, body: Uint8Array): Promise<Uint8Array> {

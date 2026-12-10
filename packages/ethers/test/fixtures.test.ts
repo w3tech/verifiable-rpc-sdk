@@ -5,7 +5,10 @@
 // which `packages/core/tests/verify.test.ts` already covers.
 
 import { verifyResponse } from "@w3tech.io/vrpc-core";
-import { CHAIN_ID } from "@w3tech.io/vrpc-test-support";
+import { CHAIN_ID, nodeKeys, TEST_PUBKEY_HASH } from "@w3tech.io/vrpc-test-support";
+
+const PUBKEY = nodeKeys().mldsa.publicKey;
+
 import { describe, expect, test } from "vitest";
 import { SINGLE_RESULT } from "./fixtures";
 import { fixtureRequest } from "./helpers";
@@ -16,11 +19,10 @@ describe("offline fixture scaffold", () => {
       SINGLE_RESULT.requestBytes,
       SINGLE_RESULT.responseBytes,
       SINGLE_RESULT.headers,
-      { chainId: CHAIN_ID, nowMs: SINGLE_RESULT.timestampMs },
+      { chainId: CHAIN_ID, pubkey: PUBKEY, nowMs: SINGLE_RESULT.timestampMs },
     );
     expect(pair.responseBytes).toEqual(SINGLE_RESULT.responseBytes);
-    expect(pair.verification.signatureHex).toMatch(/^0x[0-9a-f]{128}$/);
-    expect(pair.verification.pubkeyHex).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(pair.verification.pubkeyHash).toBe(TEST_PUBKEY_HASH);
     expect(pair.verification.timestampMs).toBe(SINGLE_RESULT.timestampMs);
   });
 

@@ -40,7 +40,7 @@ function integerOf(chainId: string): bigint | undefined {
 }
 
 /**
- * `JsonRpcProvider` that Ed25519-verifies every response over its raw bytes and
+ * `JsonRpcProvider` that ML-DSA-87-verifies every response over its raw bytes and
  * lazily attests the signing pubkey via TDX (per pubkey, TTL-cached). Drop-in:
  * `new VrpcProvider(url)`; the URL is used verbatim for RPC and the SDK derives
  * the `/attestation` sub-route from it.

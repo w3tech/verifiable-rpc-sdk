@@ -3,7 +3,7 @@
 A **verifiable drop-in** for viem's `http(url)` transport. Swap one line and
 every read your viem client already makes — `getBalance`, `readContract`,
 `call`, `getLogs`, `getBlock`, `estimateGas`, `getTransactionReceipt`,
-`sendRawTransaction`, … — arrives Ed25519-verified over its raw response bytes
+`sendRawTransaction`, … — arrives ML-DSA-87-verified over its raw response bytes
 before the value ever reaches your application code. Your action code does not
 change.
 
@@ -130,9 +130,9 @@ export type { ConfidentialInfo } from "@w3tech.io/vrpc-core/confidential";
 > transport routes verification through vrpc-core's `TrustedVerifier`, which
 > wires a real hardware-signature verifier by default — the Phala
 > `CloudVerifier` (remote DCAP quote verify + binding of `report_data` against
-> the expected signing pubkey and nonce). It is **fail-closed and cannot be
+> the version 2 digest of the ML-DSA-87 and X-Wing keys and the nonce). It is **fail-closed and cannot be
 > disabled**: a policy without a hardware verifier throws, and any verifier
-> failure throws. Verification chain: **CHK-A1** (unconditional pubkey/nonce
+> failure throws. Verification chain: **CHK-A1** (unconditional keys/nonce
 > binding, always throws on mismatch) → **CHK-A2** (best-effort compose-hash
 > self-consistency, dormant when `app_compose`/`compose_hash` are absent) →
 > mandatory hardware-signature step (`CloudVerifier`).
@@ -149,15 +149,16 @@ export type { ConfidentialInfo } from "@w3tech.io/vrpc-core/confidential";
 > endpoint to avoid that egress.
 
 The normal verify routes through `@w3tech.io/vrpc-core`'s `TrustedVerifier`,
-which lazily fetches + correlates the serving node's TDX attestation on an
-**unknown** signing pubkey and **caches** the verified pubkey (configurable TTL,
-default 1h). This is **always-on**: the attestation endpoint is **derived from
+which lazily fetches + correlates the serving node's version 2 TDX attestation
+on an **unknown** `vRPC-Pubkey-MLDSA` and **caches** the attested ML-DSA-87 key
+(configurable TTL, default 1h); the signature is checked with that key after
+the attestation. This is **always-on**: the attestation endpoint is **derived from
 the single URL** you pass (the SDK appends the `/attestation` sub-route), so
 there is **no** `attestationBaseUrl` / `chainSlug` to set and no opt-out —
 verification is fail-closed. The `eth_chainId` bootstrap answer goes through
 the same `TrustedVerifier`, so its signer is attested too. The existing `headers` and `fetchFn` are
 **reused** for the attestation-leg fetch (one verifier per transport — never per
-call — so the pubkey cache lives for the transport lifetime).
+call — so the key cache lives for the transport lifetime).
 
 The serving node id (`vRPC-NodeId`) is **optional**: it is included in the
 attestation fetch when the response carries it and omitted when absent. A gateway
@@ -166,7 +167,7 @@ errors and propagates (fail-closed).
 
 | Option           | Type                     | Default          | Notes |
 |------------------|--------------------------|------------------|-------|
-| `pubkeyCacheTtlMs` | `number`               | `3_600_000` (1h) | Verified-pubkey cache TTL (ms). A second read within TTL reuses the cache and skips the attestation fetch; past TTL the pubkey is re-attested (no stale trust). |
+| `pubkeyCacheTtlMs` | `number`               | `3_600_000` (1h) | Attested-key cache TTL (ms). A second read within TTL reuses the cache and skips the attestation fetch; past TTL the key is re-attested (no stale trust). |
 | `hardwareVerifier` | `HardwareVerifier`     | Phala cloud verifier (vrpc-core) | Internal/advanced. Overrides the mandatory hardware-signature verifier. Point it at a self-hosted endpoint, a future local-DCAP verifier, or a no-network test mock. Hardware verification is always-on and cannot be disabled; omitting this keeps the cloud default. |
 | `logger`         | `Logger`                 | no-op (silent)   | Internal/advanced. Opt-in debug logger forwarded to verification to narrate the verify flow at debug level. Use `createConsoleLogger()` from `@w3tech.io/vrpc-core`. Safe-wrapped (never throws-through) and redacts secrets — observability only, never part of the verify decision. |
 
@@ -183,7 +184,7 @@ const client = createPublicClient({
     pubkeyCacheTtlMs: 3_600_000,       // 1h (default)
   }),
 });
-// Ordinary reads. The first unknown pubkey triggers one attestation fetch +
+// Ordinary reads. The first unknown key triggers one attestation fetch +
 // hardware verify + cache; subsequent reads within TTL skip the fetch.
 await client.getBalance({ address: "0x0000000000000000000000000000000000000000" });
 ```
@@ -194,10 +195,10 @@ await client.getBalance({ address: "0x0000000000000000000000000000000000000000" 
 
 For every HTTP JSON-RPC response that reaches your code, the transport enforces,
 fail-closed, that the response is **signed + untampered + fresh + correctly
-bound** against the chain id you pinned and the signing key that produced the
-signature:
+bound** against the chain id you pinned and the node's attested signing key:
 
-- **Signed** — a valid Ed25519 `vRPC-Signature`.
+- **Signed** — a valid ML-DSA-87 `vRPC-Signature-MLDSA` by the key of the
+  node's version 2 attestation, which `vRPC-Pubkey-MLDSA` names by its SHA-256.
 - **Untampered** — it verifies over the canonical 104-byte pre-image
   `sha256(utf8(chain_id)) ‖ sha256(request_body) ‖ sha256(response_body) ‖ timestamp_ms`;
   any mutation of request or response body fails as `BadSignature`.
@@ -254,7 +255,7 @@ try {
       : err;
 
   if (typed instanceof BadSignature) {
-    // response body / headers / pubkey don't match the signature — fail closed.
+    // response body / headers / attested key don't match the signature — fail closed.
   }
 }
 ```
@@ -371,7 +372,7 @@ throws.
 
 `examples/02-viem-client.ts` builds a `createPublicClient` with `vrpcHttp` and
 does a real verified `getBalance` / `getBlockNumber` through an Ankr RPC
-`arbitrum` route — every response is Ed25519- and attestation-verified inside
+`arbitrum` route — every response is ML-DSA-87- and attestation-verified inside
 the transport before viem decodes it:
 
 ```sh
@@ -390,6 +391,6 @@ per-request batching default, cross-adapter parity).
   `verifyResponse`, `fetchAttestation`, the `VerificationError` family).
 - `@w3tech.io/vrpc-ethers` — the same drop-in for ethers v6 (`VrpcProvider`).
 - [`w3tech/verifiable-rpc-sidecar`](https://github.com/w3tech/verifiable-rpc-sidecar)
-  — the Rust sidecar that produces the signed responses (wire contract `v0.5.0`;
-  SDK `>=0.3.0` requires sidecar `>=0.5.0` — older sidecars sign the legacy
-  pre-image and verification fails closed).
+  — the Rust sidecar that produces the signed responses (wire contract `v0.6.0`;
+  SDK `>=0.5.0` requires sidecar `>=0.6.0` — against an older sidecar
+  verification fails closed; for older nodes use SDK 0.4.x).

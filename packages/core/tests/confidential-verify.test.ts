@@ -60,35 +60,34 @@ describe("signed confidential answers that fail verification", () => {
     expect(err).toBeInstanceOf(ConfidentialSignerMismatch);
   });
 
-  test("the key that verified the signature is compared with the pin", async () => {
+  test("vRPC-Pubkey-MLDSA is read once, so the identifier compared with the pin is the one verified", async () => {
     const { node } = setup();
+    let reads = 0;
     const err = await failedCallAfterWarmup(async (context) => {
       const normal = await context.normal();
-      const { "vRPC-Pubkey": otherPubkey, ...otherHeaders } = context.sign(normal.body, {
-        seed: TEST_SEED,
+      const stored = new Headers({
+        ...OHTTP_RES,
+        ...context.sign(normal.body, { seed: TEST_SEED }),
       });
-      const stored = new Headers({ ...OHTTP_RES, ...otherHeaders });
-      // The pinned key is shown until verification reads the signature.
-      let signatureRead = false;
+      // The pinned identifier on the first read, the real signer's afterwards.
       const headers = {
         get(name: string): string | null {
-          const lower = name.toLowerCase();
-          if (lower === "vrpc-signature") signatureRead = true;
-          if (lower !== "vrpc-pubkey") return stored.get(name);
-          return signatureRead ? (otherPubkey ?? null) : node.pubkeyHex;
+          if (name.toLowerCase() !== "vrpc-pubkey-mldsa") return stored.get(name);
+          reads += 1;
+          return reads === 1 ? node.pubkeyHash : stored.get(name);
         },
       } as unknown as Record<string, string>;
       return { ...normal, headers };
     });
-    expect(err).toBeInstanceOf(ConfidentialSignerMismatch);
-    expect((err as ConfidentialSignerMismatch).actualPubkey).not.toBe(node.pubkeyHex);
+    expect(err).toBeInstanceOf(BadSignature);
+    expect(reads).toBe(1);
   });
 
-  test("another key's signature under the pinned vRPC-Pubkey is BadSignature", async () => {
+  test("another key's signature under the pinned vRPC-Pubkey-MLDSA is BadSignature", async () => {
     const { node } = setup();
     const err = await failedCallAfterWarmup(async (context) => {
       const normal = await context.normal();
-      const headers = context.sign(normal.body, { seed: TEST_SEED, pubkeyHex: node.pubkeyHex });
+      const headers = context.sign(normal.body, { seed: TEST_SEED, pubkeyHash: node.pubkeyHash });
       return { ...normal, headers: { ...normal.headers, ...headers } };
     });
     expect(err).toBeInstanceOf(BadSignature);
@@ -185,7 +184,7 @@ describe("signed confidential answers that fail verification", () => {
 
 describe("delivered inner responses", () => {
   test("any inner status is returned and keeps the pin", async () => {
-    const envelope = vectors.envelopes[1]?.response;
+    const envelope = vectors.xwing_envelopes[1]?.response;
     if (envelope === undefined) throw new Error("missing envelope vector");
     const envelopeContentType = envelope.fields.find((entry) => entry.name === "content-type");
     let next: TestUpstreamResponse = { status: 200 };
@@ -257,7 +256,7 @@ describe("delivered inner responses", () => {
 });
 
 describe("client options", () => {
-  test("no option can relax the signature, pin or replay-window check", () => {
+  test("no option can relax the ML-DSA-87 signature, pin or replay-window check", () => {
     expectTypeOf<keyof ConfidentialClientOptions>().toEqualTypeOf<
       | "url"
       | "chainId"

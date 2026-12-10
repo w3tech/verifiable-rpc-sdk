@@ -8,35 +8,46 @@
 // without any client-lib knowledge — there is exactly one verify implementation.
 //
 // Steps performed:
-//   4. Header parse — missing -> MissingHeader
-//   5. Header validate — bad shape -> MalformedHeader
-//   6. Canonical 104-byte pre-image reconstruct (buildPreImage, verbatim)
-//   7. Hex -> bytes
-//   8. Ed25519 verifyAsync — false -> BadSignature
-//   9. Replay-window check (AFTER signature verify) -> StaleTimestamp
+//   1. Header parse — missing -> MissingHeader
+//   2. Header validate — bad shape -> MalformedHeader
+//   3. `vRPC-Pubkey-MLDSA` must name the attested key -> BadSignature
+//   4. Canonical 104-byte pre-image reconstruct (buildPreImage, verbatim)
+//   5. ML-DSA-87 verify — false -> BadSignature
+//   6. Replay-window check (AFTER signature verify) -> StaleTimestamp
 //
+// The Ed25519 `vRPC-Signature` and `vRPC-Pubkey` headers that sidecars still send are ignored.
 // This function operates on whatever bytes it is given: the caller hands it the
 // already content-decoded request/response bytes (exactly like buildPreImage).
 // It does NOT know about fetch, JSON-RPC envelopes, accept-encoding, or JSON
 // parsing — those stay in the transport layer.
 
-import { verifyAsync } from "@noble/ed25519";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 
 import { BadSignature, MalformedHeader, MissingHeader, StaleTimestamp } from "./errors";
 import type { Logger } from "./logger";
+import {
+  MLDSA87_SIGNATURE_BYTES,
+  pubkeyHashOf,
+  type SigningKey,
+  verifyMldsa,
+} from "./post-quantum";
 import { buildPreImage, U64_MAX, validateChainId } from "./preimage";
 
 export const DEFAULT_REPLAY_WINDOW_MS = 60_000;
 
-const SIGNATURE_HEADER = "vRPC-Signature";
+const SIGNATURE_HEADER = "vRPC-Signature-MLDSA";
+const PUBKEY_HASH_HEADER = "vRPC-Pubkey-MLDSA";
 const TIMESTAMP_HEADER = "vRPC-Timestamp";
-const PUBKEY_HEADER = "vRPC-Pubkey";
 const NODE_ID_HEADER = "vRPC-NodeId";
+const LEGACY_SIGNATURE_HEADER = "vRPC-Signature";
 
-const SIGNATURE_HEX_RE = /^0x[0-9a-f]{128}$/;
-const PUBKEY_HEX_RE = /^0x[0-9a-f]{64}$/;
+const NO_MLDSA =
+  "the node or gateway does not serve ML-DSA-87 signatures: a sidecar older than 0.6.0, or a gateway that drops the header";
+const SIGNATURE_BASE64_CHARS = 6172;
+// RFC 4648 section 4 with padding: 4627 bytes are 6172 chars ending in "==", with zero pad bits.
+const SIGNATURE_BASE64_RE = /^[A-Za-z0-9+/]{6169}[AQgw]==$/;
+const PUBKEY_HASH_RE = /^0x[0-9a-f]{64}$/;
 const TIMESTAMP_RE = /^\d{1,20}$/;
 export const NODE_ID_RE = /^[^,]+$/;
 
@@ -58,6 +69,11 @@ export interface VerifyResponseOptions {
    */
   chainId: string;
   /**
+   * The node's ML-DSA-87 public key (2592 bytes): `pubkey` of a version 2 `/attestation` answer
+   * whose quote you verified. `vRPC-Pubkey-MLDSA` must be its SHA-256.
+   */
+  pubkey: Uint8Array;
+  /**
    * Allowed skew between the client clock and the sidecar's signed timestamp.
    * Default 60_000 ms. `0` rejects anything but an exact-millisecond match —
    * useful for tests, not for production.
@@ -77,6 +93,9 @@ export interface VerifyResponseOptions {
   logger?: Logger;
 }
 
+/** {@link VerifyResponseOptions} without the key, which the caller resolves per response. */
+export type SignatureCheckOptions = Omit<VerifyResponseOptions, "pubkey">;
+
 export interface VerifiedPair {
   /** The verified (content-decoded) response body bytes, exactly as signed. */
   responseBytes: Uint8Array;
@@ -87,14 +106,20 @@ export interface VerifiedPair {
    */
   nodeId?: string;
   verification: {
-    /** `0x` + 128 lowercase hex chars. */
-    signatureHex: string;
-    /** `0x` + 64 lowercase hex chars. */
-    pubkeyHex: string;
+    /** `vRPC-Pubkey-MLDSA`: `0x` + SHA-256 of the node's ML-DSA-87 key, 64 lowercase hex chars. */
+    pubkeyHash: string;
     timestampMs: bigint;
     /** sha256 of the 104-byte canonical pre-image, for diagnostics. */
     preImageSha256: Uint8Array;
   };
+}
+
+/** The signature headers of a response, parsed and shape-checked. */
+export interface SignedHeaders {
+  signature: Uint8Array;
+  pubkeyHash: string;
+  timestampMs: bigint;
+  nodeId: string | undefined;
 }
 
 /**
@@ -117,60 +142,51 @@ export function getHeader(headers: ResponseHeaders, name: string): string | null
 }
 
 /**
- * True if the response carries the `vRPC-Signature` header — i.e. it is a signed
+ * True if the response carries a vRPC signature header — i.e. it is a signed
  * vRPC response, not a bare transport error. Lets adapters distinguish a signed
  * `{error}` body from an unsigned gateway failure WITHOUT hardcoding the wire
- * header name (the contract stays owned by core).
+ * header name (the contract stays owned by core). The Ed25519 `vRPC-Signature` of a
+ * sidecar older than 0.6.0 counts too, so verification reports what is missing.
  */
 export function isSignedVrpcResponse(headers: ResponseHeaders): boolean {
-  return getHeader(headers, SIGNATURE_HEADER) !== null;
+  return (
+    getHeader(headers, SIGNATURE_HEADER) !== null ||
+    getHeader(headers, LEGACY_SIGNATURE_HEADER) !== null
+  );
 }
 
-/**
- * Verify a (requestBytes, rawResponseBytes, responseHeaders) triple against the
- * canonical pre-image signed by the sidecar. Transport-agnostic: the caller
- * supplies already content-decoded bytes and the raw response headers.
- *
- * Throws a typed `VerificationError` subclass on any failure:
- *   - `InvalidChainId`  — the configured chain id failed validation
- *   - `MissingHeader`   — a required `vRPC-*` header is absent
- *   - `MalformedHeader` — a header is present but fails shape validation
- *   - `BadSignature`    — Ed25519 verify failed (tampered bytes or wrong chainId)
- *   - `StaleTimestamp`  — signed timestamp fell outside the replay window
- */
-export async function verifyResponse(
-  requestBytes: Uint8Array,
-  rawResponseBytes: Uint8Array,
-  responseHeaders: ResponseHeaders,
-  opts: VerifyResponseOptions,
-): Promise<VerifiedPair> {
-  // Validate the configured chain id ONCE at entry — fail-fast with
-  // InvalidChainId before any header parsing. The trimmed return value is what
-  // gets bound into the pre-image, mirroring the sidecar's boot validation.
-  const chainId = validateChainId(opts.chainId);
-
-  // 4. Header parse — missing -> MissingHeader.
-  const sigHex = getHeader(responseHeaders, SIGNATURE_HEADER);
-  if (sigHex === null) {
-    throw new MissingHeader(SIGNATURE_HEADER);
+/** Reads and shape-checks the signature headers; throws `MissingHeader` or `MalformedHeader`. */
+export function readSignedHeaders(headers: ResponseHeaders): SignedHeaders {
+  const signatureB64 = getHeader(headers, SIGNATURE_HEADER);
+  if (signatureB64 === null) {
+    throw new MissingHeader(SIGNATURE_HEADER, NO_MLDSA);
   }
-  const pubkeyHex = getHeader(responseHeaders, PUBKEY_HEADER);
-  if (pubkeyHex === null) {
-    throw new MissingHeader(PUBKEY_HEADER);
+  const pubkeyHash = getHeader(headers, PUBKEY_HASH_HEADER);
+  if (pubkeyHash === null) {
+    throw new MissingHeader(PUBKEY_HASH_HEADER);
   }
-  const tsRaw = getHeader(responseHeaders, TIMESTAMP_HEADER);
+  const tsRaw = getHeader(headers, TIMESTAMP_HEADER);
   if (tsRaw === null) {
     throw new MissingHeader(TIMESTAMP_HEADER);
   }
   // Optional — older proxies omit it, in which case nodeId stays absent.
-  const nodeId = getHeader(responseHeaders, NODE_ID_HEADER);
+  const nodeId = getHeader(headers, NODE_ID_HEADER);
 
-  // 5. Header validate — bad shape -> MalformedHeader.
-  if (!SIGNATURE_HEX_RE.test(sigHex)) {
-    throw new MalformedHeader(SIGNATURE_HEADER, sigHex, "expected 0x + 128 lowercase hex chars");
+  if (!SIGNATURE_BASE64_RE.test(signatureB64)) {
+    throw new MalformedHeader(
+      SIGNATURE_HEADER,
+      signatureB64.length > 64
+        ? `${signatureB64.slice(0, 16)}…(${signatureB64.length} chars)`
+        : signatureB64,
+      `expected standard base64 of ${MLDSA87_SIGNATURE_BYTES} bytes (${SIGNATURE_BASE64_CHARS} chars)`,
+    );
   }
-  if (!PUBKEY_HEX_RE.test(pubkeyHex)) {
-    throw new MalformedHeader(PUBKEY_HEADER, pubkeyHex, "expected 0x + 64 lowercase hex chars");
+  if (!PUBKEY_HASH_RE.test(pubkeyHash)) {
+    throw new MalformedHeader(
+      PUBKEY_HASH_HEADER,
+      pubkeyHash,
+      "expected 0x + 64 lowercase hex chars",
+    );
   }
   const timestampMs = TIMESTAMP_RE.test(tsRaw) ? BigInt(tsRaw) : null;
   if (timestampMs === null || timestampMs > U64_MAX) {
@@ -179,51 +195,77 @@ export async function verifyResponse(
   if (nodeId !== null && !NODE_ID_RE.test(nodeId)) {
     throw new MalformedHeader(NODE_ID_HEADER, nodeId, "expected a single node id");
   }
+  return {
+    signature: Uint8Array.from(atob(signatureB64), (c) => c.charCodeAt(0)),
+    pubkeyHash,
+    timestampMs,
+    nodeId: nodeId ?? undefined,
+  };
+}
 
-  // 6. Pre-image reconstruct.
+/**
+ * Verify a (requestBytes, rawResponseBytes, responseHeaders) triple against the
+ * canonical pre-image signed by the sidecar, with the node's attested ML-DSA-87 key.
+ * Transport-agnostic: the caller supplies already content-decoded bytes and the raw
+ * response headers.
+ *
+ * Throws a typed `VerificationError` subclass on any failure:
+ *   - `InvalidChainId`  — the configured chain id failed validation
+ *   - `MissingHeader`   — a required `vRPC-*` header is absent
+ *   - `MalformedHeader` — a header is present but fails shape validation
+ *   - `BadSignature`    — `vRPC-Pubkey-MLDSA` names another key, or ML-DSA-87 verify failed
+ *                         (tampered bytes or wrong chainId)
+ *   - `StaleTimestamp`  — signed timestamp fell outside the replay window
+ */
+export async function verifyResponse(
+  requestBytes: Uint8Array,
+  rawResponseBytes: Uint8Array,
+  responseHeaders: ResponseHeaders,
+  opts: VerifyResponseOptions,
+): Promise<VerifiedPair> {
+  // Fail fast with InvalidChainId before any header parsing.
+  validateChainId(opts.chainId);
+  const signed = readSignedHeaders(responseHeaders);
+  const key = { pubkey: opts.pubkey, pubkeyHash: pubkeyHashOf(opts.pubkey) };
+  return verifySigned(requestBytes, rawResponseBytes, signed, key, opts);
+}
+
+/** Steps 3 to 6 of {@link verifyResponse} for headers already read. */
+export function verifySigned(
+  requestBytes: Uint8Array,
+  rawResponseBytes: Uint8Array,
+  signed: SignedHeaders,
+  key: SigningKey,
+  opts: SignatureCheckOptions,
+): VerifiedPair {
+  // The trimmed return value is what gets bound into the pre-image, mirroring the sidecar's
+  // boot validation.
+  const chainId = validateChainId(opts.chainId);
+  const { signature, pubkeyHash, timestampMs, nodeId } = signed;
+
   const preImage = buildPreImage(chainId, requestBytes, rawResponseBytes, timestampMs);
   const preImageSha256 = sha256(preImage);
+  opts.logger?.debug("preimage.computed", { preImageSha256: bytesToHex(preImageSha256) });
 
-  if (opts.logger) {
-    opts.logger.debug("preimage.computed", {
-      preImageSha256: bytesToHex(preImageSha256),
-    });
-  }
-
-  // 7. Hex -> bytes; both headers already matched their regex.
-  const sigBytes = hexToBytes(sigHex.slice(2));
-  const pubkeyBytes = hexToBytes(pubkeyHex.slice(2));
-
-  // 8. Ed25519 verify — bad signature -> BadSignature.
-  const ok = await verifyAsync(sigBytes, preImage, pubkeyBytes);
-  if (opts.logger) {
-    opts.logger.debug("signature.checked", { ok });
-  }
+  const ok = pubkeyHash === key.pubkeyHash && verifyMldsa(signature, preImage, key.pubkey);
+  opts.logger?.debug("signature.checked", { ok });
   if (!ok) {
-    throw new BadSignature({
-      signatureHex: sigHex,
-      pubkeyHex,
-      preImageSha256,
-    });
+    throw new BadSignature({ pubkeyHash, expectedPubkeyHash: key.pubkeyHash, preImageSha256 });
   }
 
-  // 9. Replay-window check — outside the window -> StaleTimestamp.
-  //    Done AFTER signature verify: a tampered timestamp would have failed
-  //    step 8. We only reach here on a valid signature.
+  // Done AFTER signature verify: a tampered timestamp would have failed the signature.
   const replayWindowMs = opts.replayWindowMs ?? DEFAULT_REPLAY_WINDOW_MS;
   const nowMs = opts.nowMs ?? BigInt(Date.now());
   const skewMs = timestampMs - nowMs;
   const isWithinWindow = (skewMs < 0n ? -skewMs : skewMs) <= BigInt(replayWindowMs);
 
-  if (opts.logger) {
-    opts.logger.debug("timestamp.checked", {
-      timestampMs: timestampMs.toString(),
-      nowMs: nowMs.toString(),
-      skewMs: skewMs.toString(),
-      replayWindowMs,
-      withinWindow: isWithinWindow,
-    });
-  }
+  opts.logger?.debug("timestamp.checked", {
+    timestampMs: timestampMs.toString(),
+    nowMs: nowMs.toString(),
+    skewMs: skewMs.toString(),
+    replayWindowMs,
+    withinWindow: isWithinWindow,
+  });
 
   if (!isWithinWindow) {
     throw new StaleTimestamp({
@@ -234,16 +276,10 @@ export async function verifyResponse(
     });
   }
 
-  // Return the verified pair. Omit nodeId entirely when absent
-  // (exactOptionalPropertyTypes).
+  // Omit nodeId entirely when absent (exactOptionalPropertyTypes).
   return {
     responseBytes: rawResponseBytes,
-    ...(nodeId === null ? {} : { nodeId }),
-    verification: {
-      signatureHex: sigHex,
-      pubkeyHex,
-      timestampMs,
-      preImageSha256,
-    },
+    ...(nodeId === undefined ? {} : { nodeId }),
+    verification: { pubkeyHash, timestampMs, preImageSha256 },
   };
 }

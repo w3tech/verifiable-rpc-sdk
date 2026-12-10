@@ -1,9 +1,10 @@
 // Integration tests for `fetchAttestation` against a live sidecar + dstack
 // simulator. Captures and diff-checks the canonical wire fixture at
-// `tests/fixtures/attestation-v0.1.0.json`.
+// `tests/fixtures/attestation-v0.6.0.json`.
 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
+import { hexToBytes } from "@noble/hashes/utils.js";
 import {
   type Interop,
   integrationEnabled,
@@ -11,6 +12,7 @@ import {
 } from "@w3tech.io/vrpc-test-support/interop";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fetchAttestation } from "../../src/index";
+import { reportDataV2Binding } from "../../src/post-quantum";
 
 const d = integrationEnabled ? describe : describe.skip;
 
@@ -31,7 +33,14 @@ d("integration: attestation", () => {
     const nonce = new Uint8Array(32).fill(0x01);
     const att = await fetchAttestation({ attestationUrl: `${sidecar.url}/attestation`, nonce });
 
-    expect(att.pubkey).toBe(sidecar.pubkeyHex);
+    expect(att.reportDataVersion).toBe(2);
+    expect(att.pubkey).toMatch(/^0x[0-9a-f]{5184}$/);
+    expect(att.encryptionPubkey).toMatch(/^0x[0-9a-f]{2432}$/);
+    const binding = reportDataV2Binding(
+      hexToBytes(att.pubkey.slice(2)),
+      hexToBytes(att.encryptionPubkey.slice(2)),
+    );
+    expect(att.quote.report_data).toBe(`${binding.slice(2)}${"01".repeat(32)}`);
     expect(att.quote.quote.length).toBeGreaterThan(0);
     expect(/^[0-9a-f]+$/i.test(att.quote.quote)).toBe(true);
     expect(typeof att.quote.event_log).toBe("string");
@@ -42,7 +51,7 @@ d("integration: attestation", () => {
     expect(typeof att.composeHash).toBe("string");
   });
 
-  it("different nonces produce different quote.quote bytes but the same pubkey", async () => {
+  it("different nonces produce different quote.quote bytes but the same keys", async () => {
     if (!sidecar) throw new Error("sidecar not initialised");
 
     const n1 = new Uint8Array(32).fill(0xaa);
@@ -51,16 +60,17 @@ d("integration: attestation", () => {
     const a2 = await fetchAttestation({ attestationUrl: `${sidecar.url}/attestation`, nonce: n2 });
 
     expect(a1.pubkey).toBe(a2.pubkey);
+    expect(a1.encryptionPubkey).toBe(a2.encryptionPubkey);
     // The nonce flows into REPORTDATA → quote bytes differ per nonce.
     expect(a1.quote.quote).not.toBe(a2.quote.quote);
     expect(a1.quote.report_data).not.toBe(a2.quote.report_data);
   });
 
-  it("captures the canonical attestation-v0.1.0.json fixture", async () => {
+  it("captures the canonical attestation-v0.6.0.json fixture", async () => {
     if (!sidecar) throw new Error("sidecar not initialised");
 
     const fixturesDir = join(import.meta.dirname, "..", "fixtures");
-    const fixturePath = join(fixturesDir, "attestation-v0.1.0.json");
+    const fixturePath = join(fixturesDir, "attestation-v0.6.0.json");
 
     const nonce = new Uint8Array(32); // canonical all-zero nonce
     const att = await fetchAttestation({ attestationUrl: `${sidecar.url}/attestation`, nonce });
@@ -80,6 +90,7 @@ d("integration: attestation", () => {
 
     const saved = JSON.parse(await fs.readFile(fixturePath, "utf8")) as {
       pubkey: string;
+      encryptionPubkey: string;
       composeHash: string;
       app_compose: string;
       quote: {
@@ -91,11 +102,20 @@ d("integration: attestation", () => {
     };
 
     // Top-level key set is fixed.
-    expect(Object.keys(saved).sort()).toEqual(["app_compose", "composeHash", "pubkey", "quote"]);
+    expect(Object.keys(saved).sort()).toEqual([
+      "app_compose",
+      "composeHash",
+      "encryptionPubkey",
+      "pubkey",
+      "quote",
+      "reportDataVersion",
+    ]);
 
-    // pubkey stable across runs against the same simulator/key path.
-    if (saved.pubkey !== att.pubkey) {
-      throw new Error(`fixture mismatch at $.pubkey: saved=${saved.pubkey} live=${att.pubkey}`);
+    // Keys stable across runs against the same simulator/key path.
+    for (const field of ["pubkey", "encryptionPubkey"] as const) {
+      if (saved[field] !== att[field]) {
+        throw new Error(`fixture mismatch at $.${field}: saved and live keys differ`);
+      }
     }
 
     // composeHash stable under same simulator config (typically "").

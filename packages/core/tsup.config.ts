@@ -23,10 +23,12 @@ export default defineConfig({
   // packages and @noble/hashes stay external.
   noExternal: [
     "@hpke/core",
-    "@hpke/dhkem-x25519",
+    "@hpke/hybridkem-x-wing",
     "@hpke/common",
     "@noble/curves",
+    "@noble/post-quantum",
     "bhttp-ts",
+    "mlkem",
     "quicvarint",
   ],
 });

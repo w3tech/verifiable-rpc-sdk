@@ -25,7 +25,7 @@ import { attestPin, type Pin, PinSlot } from "./node-session";
 import { openResponse, type SealedRequest, sealRequest } from "./ohttp";
 import { checkOptions, resolveSeams, withoutContentType } from "./options";
 import { type ConfidentialTransport, guardedSend, MAX_RESPONSE_BYTES } from "./transport";
-import { getHeader, type VerifyResponseOptions, verifyResponse } from "./verify";
+import { getHeader, readSignedHeaders, type SignatureCheckOptions, verifySigned } from "./verify";
 
 export interface ConfidentialClientOptions {
   /** The vRPC endpoint, with the API key in the path or passed in `headers`. */
@@ -53,8 +53,11 @@ export interface ConfidentialClientOptions {
 /** The node the client is pinned to. */
 export interface ConfidentialInfo {
   nodeId: string;
-  /** Lowercase `0x` hex Ed25519 key the node signs with. */
-  pubkey: string;
+  /**
+   * `0x` + SHA-256 of the node's attested ML-DSA-87 signing key, 64 lowercase hex chars: the value
+   * of `vRPC-Pubkey-MLDSA` on the node's answers.
+   */
+  pubkeyHash: string;
   /**
    * Reported by the node. The default hardware verifier checks it against the quote's `mr_config_id`;
    * with a custom `hardwareVerifier` it is checked only if that verifier does.
@@ -79,7 +82,7 @@ function evictsPin(err: VrpcError): boolean {
 function infoOf(pin: Pin): ConfidentialInfo {
   return {
     nodeId: pin.nodeId,
-    pubkey: pin.pubkeyHex,
+    pubkeyHash: pin.pubkeyHash,
     composeHash: pin.composeHash,
     attestedAt: pin.attestedAt,
   };
@@ -95,7 +98,7 @@ export class ConfidentialClient {
   readonly #headers: Record<string, string>;
   readonly #transport: ConfidentialTransport;
   readonly #logger: Logger | undefined;
-  readonly #verifyOptions: VerifyResponseOptions;
+  readonly #verifyOptions: SignatureCheckOptions;
   readonly #slot: PinSlot;
 
   constructor(options: ConfidentialClientOptions) {
@@ -155,7 +158,7 @@ export class ConfidentialClient {
       if (signal?.aborted) throw signal.reason;
       const bhttp = await encodeInnerRequest(inner);
       pin = await this.#slot.acquire(signal);
-      const sealed = await sealRequest(pin.nodeKey, bhttp);
+      const sealed = await sealRequest(pin.encryptionPubkey, bhttp);
       if (signal?.aborted) throw signal.reason;
       sent = true;
       return await this.#exchange(pin, sealed, signal);
@@ -218,16 +221,11 @@ export class ConfidentialClient {
       if (status >= 400 && status <= 499) throw new RequestRejected(status, pin.nodeId, reported);
       throw new UnexpectedResponse(status, pin.nodeId, reported);
     }
-    const verified = await verifyResponse(
-      sealed.body,
-      response.body,
-      response.headers,
-      this.#verifyOptions,
-    );
-    if (verified.verification.pubkeyHex !== pin.pubkeyHex) {
-      throw new ConfidentialSignerMismatch(pin.pubkeyHex, verified.verification.pubkeyHex);
+    const signed = readSignedHeaders(response.headers);
+    if (signed.pubkeyHash !== pin.pubkeyHash) {
+      throw new ConfidentialSignerMismatch(pin.pubkeyHash, signed.pubkeyHash);
     }
-
+    verifySigned(sealed.body, response.body, signed, pin, this.#verifyOptions);
     return decodeInnerResponse(await openResponse(sealed.opener, response.body));
   }
 }

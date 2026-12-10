@@ -2,26 +2,10 @@
 // Copyright 2026 Web3 Technologies, Inc.
 // Attest one node and hold the pinned result for the Ankr Confidential RPC client.
 
-import { ed25519 } from "@noble/curves/ed25519.js";
-import { hexToBytes } from "@noble/hashes/utils.js";
-
 import { raceAbort } from "./abort";
 import { type AttestNodeOptions, attestNode, type NodeAttestation } from "./attestation";
-import { AttestationFailed } from "./errors";
 
-type AttestedNode = NodeAttestation<string> & { readonly nodeKey: Uint8Array };
-
-export function nodeKeyFromEd25519(ed25519PublicKey: Uint8Array): Uint8Array {
-  try {
-    const point = ed25519.Point.fromBytes(ed25519PublicKey);
-    if (!point.isSmallOrder() && point.isTorsionFree()) {
-      return ed25519.utils.toMontgomery(ed25519PublicKey);
-    }
-  } catch {
-    // a malformed point or a failed conversion is rejected below
-  }
-  throw new AttestationFailed("malformed", "attested pubkey is not a usable encryption key");
-}
+type AttestedNode = NodeAttestation<string>;
 
 export type Pin = AttestedNode & { readonly expiresAt: number };
 
@@ -35,21 +19,17 @@ function errorKind(err: unknown): string {
   return typeof err;
 }
 
-type AttestOptions = Omit<AttestNodeOptions, "expectPubkey" | "nodeId">;
+type AttestOptions = Omit<AttestNodeOptions, "expectPubkeyHash" | "nodeId">;
 
 export async function attestPin(opts: AttestOptions): Promise<AttestedNode> {
   const { logger } = opts;
   const started = Date.now();
   logger?.debug("confidential.attest.start");
   try {
-    const attested = await attestNode(opts);
-    const node = {
-      ...attested,
-      nodeKey: nodeKeyFromEd25519(hexToBytes(attested.pubkeyHex.slice(2))),
-    };
+    const node = await attestNode(opts);
     logger?.debug("confidential.attest.ok", {
       nodeId: node.nodeId,
-      pubkey: node.pubkeyHex,
+      pubkeyHash: node.pubkeyHash,
       composeHash: node.composeHash,
       durationMs: Date.now() - started,
     });

@@ -26,7 +26,7 @@ export async function verifyDstackAttestation(
   if (!/^0x[0-9a-fA-F]{64}$/.test(policy.binding.expectedPubkey)) {
     throw new AttestationError(
       "CHK-A1",
-      "policy.binding.expectedPubkey must be 0x + 64 hex chars (32-byte Ed25519 key)",
+      "policy.binding.expectedPubkey must be 0x + 64 hex chars (the 32-byte key binding)",
     );
   }
   // parseReportData also shape-gates report_data to exactly 128 hex chars.
@@ -34,7 +34,7 @@ export async function verifyDstackAttestation(
   if (normHex(parsed.expectedPubkey) !== normHex(policy.binding.expectedPubkey)) {
     throw new AttestationError(
       "CHK-A1",
-      "report_data[0:32] does not match expected signing pubkey (swapped-key / wrong-node)",
+      "report_data[0:32] does not match the expected key binding (swapped-key / wrong-node)",
     );
   }
   if (normHex(parsed.expectedNonce) !== normHex(policy.binding.expectedNonce)) {

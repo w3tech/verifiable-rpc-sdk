@@ -81,8 +81,9 @@ Production runs on real Intel TDX hardware via dstack; local development uses th
 ## 2. The sidecar — how it works and what it returns
 
 The **sidecar** (`verifiable-rpc-sidecar`, a Rust service in a separate repo; this
-SDK targets its `>=0.5.0` wire contract — SDK `>=0.3.0` requires sidecar
-`>=0.5.0`; Ankr Confidential RPC mode (§5) needs sidecar `v0.5.2` or later) sits
+SDK targets its `>=0.6.0` wire contract — SDK `>=0.5.0` requires sidecar
+`>=0.6.0`, open mode and Ankr Confidential RPC mode (§5) alike; for nodes older
+than 0.6.0 use SDK 0.4.x) sits
 in front of the real blockchain node's HTTP endpoint **inside the TDX confidential
 VM**. It proxies RPC traffic and signs every response with a TDX-attested key.
 It listens on plain HTTP. (`src/config.rs`, `src/server.rs`.)
@@ -96,12 +97,20 @@ are always served locally at the sidecar root and never forwarded upstream.
 
 ### Per-response signing (the proxy path)
 
-For every proxied RPC response, the sidecar adds three headers
-(`src/proxy.rs:211-213`):
+For every proxied RPC response, the sidecar adds these headers
+(`src/proxy.rs:263-267` at sidecar `v0.6.0`):
 
-- **`vRPC-Signature`** — `0x` + 64-byte **Ed25519** signature.
-- **`vRPC-Pubkey`** — `0x` + 32-byte Ed25519 verifying key.
+- **`vRPC-Signature-MLDSA`** — the **ML-DSA-87** signature (FIPS 204, the
+  post-quantum lattice signature standard; deterministic variant, empty
+  context), standard base64: 6172 chars = 4627 bytes.
+- **`vRPC-Pubkey-MLDSA`** — `0x` + SHA-256 of the 2592-byte ML-DSA-87 public key.
+  It is a **key identifier**, not proof: the full key comes from the attestation
+  (below), and the client checks that its SHA-256 matches this header.
 - **`vRPC-Timestamp`** — Unix milliseconds when the sidecar signed.
+
+The sidecar still also sends the legacy Ed25519 **`vRPC-Signature`** and
+**`vRPC-Pubkey`** over the same pre-image, for SDK 0.4.x clients. SDK `>=0.5.0`
+ignores them.
 
 The signature is over a **104-byte canonical pre-image** (`src/signing.rs`):
 
@@ -119,11 +128,12 @@ mainnet passphrase, a 64-char hex string).
 
 Signing is not JSON-RPC-specific: **every proxied HTTP response** — including
 path-based REST responses (TON REST, Stellar Horizon; reached through Ankr as
-`https://rpc.ankr.com/rest/<chain>/<path>`) — carries the same three headers
+`https://rpc.ankr.com/rest/<chain>/<path>`) — carries the same headers
 signed over the same pre-image. The SDK's transport-agnostic
 `verifyResponse` (`packages/core/src/verify.ts`) verifies them too: it takes raw
-request/response bytes, so for a `GET` the request body is simply empty. The
-ethers/viem drop-ins remain JSON-RPC adapters.
+request/response bytes plus the node's attested ML-DSA-87 key, so for a `GET`
+the request body is simply empty. The ethers/viem drop-ins remain JSON-RPC
+adapters.
 
 The signature covers the **content-decoded (plaintext)** response body: the
 sidecar forces `Accept-Encoding: identity` upstream to get plaintext, signs that,
@@ -131,27 +141,38 @@ then re-compresses for the client. So the signature verifies whether the client
 asked for gzip or identity. The request body is forwarded byte-for-byte, never
 mutated. (`src/proxy.rs`, sidecar `README.md`.)
 
-The signing key is an **Ed25519** key derived from dstack at boot; it is the key
-whose pubkey ends up bound into the attestation quote. (`src/main.rs`,
-`src/signing.rs`.)
+The keys are derived at boot from one dstack KMS seed: the ML-DSA-87 signing
+key, the X-Wing encryption key of Ankr Confidential RPC (§5) and the legacy
+Ed25519 key. The ML-DSA-87 and X-Wing public keys are bound into the version 2
+attestation quote. (`src/signing.rs`.)
 
-### `GET /attestation?nonce=<hex>`
+### `GET /attestation?nonce=<hex>&v=2`
 
-Caller supplies a fresh 32-byte `nonce` (hex, with or without `0x`). The sidecar
-asks dstack for a **fresh** TDX quote bound to that nonce (no quote caching) and
-returns JSON (`src/attestation.rs`):
+Caller supplies a fresh 32-byte `nonce` (hex, with or without `0x`) and `v=2`
+(the SDK always sends it; behind Ankr's gateway it also adds `&node_id=<id>`).
+The sidecar asks dstack for a **fresh** TDX quote bound to that nonce (no quote
+caching) and returns JSON (`src/attestation.rs`):
 
 - **`quote`** — the TDX quote object (`quote`, `event_log`, `report_data`,
   `vm_config` as bare hex).
-- **`pubkey`** — `0x` + 32-byte Ed25519 key (the same key that signs responses).
+- **`pubkey`** — the ML-DSA-87 signing key, `0x` + 5184 hex (2592 bytes); its
+  SHA-256 is the `vRPC-Pubkey-MLDSA` on responses.
+- **`encryptionPubkey`** — the X-Wing key of Ankr Confidential RPC, `0x` + 2432
+  hex (1216 bytes).
+- **`reportDataVersion`** — `2`.
 - **`composeHash`** — sha256 digest of `app_compose`.
 - **`app_compose`** — the **raw verbatim `app-compose.json` text** (the *preimage*
   of `composeHash`).
 
-Inside the quote, **`report_data` is 64 bytes**: `[0:32]` = the signing **pubkey**,
-`[32:64]` = the caller's **nonce** (`src/attestation.rs`). This is what binds the
-signing key and freshness into hardware. Missing/malformed nonce → `400`. The
-`/attestation` endpoint carries **no** `vRPC-*` headers (it is not proxied RPC).
+Inside the quote, **`report_data` is 64 bytes**: `[0:32]` =
+`sha256("vRPC-REPORTDATA-v2" ‖ mldsa_pubkey ‖ xwing_pubkey)`, `[32:64]` = the
+caller's **nonce** (`src/attestation.rs`). This is what binds both keys and
+freshness into hardware. Missing/malformed nonce → `400`. The `/attestation`
+endpoint carries **no** signature headers (it is not proxied RPC). Without `v`
+the sidecar still answers the version 1 layout (Ed25519 key ‖ nonce) for older
+clients; SDK `>=0.5.0` rejects such an answer as `AttestationFailed`
+(`reason: "report-data-version"`), and a key of the wrong length as
+`AttestationFailed` (`reason: "malformed"`).
 
 Key relationship (raw bytes, **no canonicalization** — dstack hashes verbatim):
 
@@ -205,13 +226,15 @@ with the vRPC client and every call keeps working — now verified, fail-closed,
 over the exact node-signed bytes, before you ever see the data. Packages
 (`@w3tech.io/*`):
 
-- **`vrpc-core`** — transport-agnostic Ed25519 verification engine (no
-  blockchain-client deps; lightweight crypto via `@noble/ed25519` + `@noble/hashes`,
-  plus `lru-cache` and the internal `@w3tech.io/dstack-verify` module). Owns the
-  pre-image, signature check, replay window, attestation fetch/correlation, and
-  the typed error family. Its `@w3tech.io/vrpc-core/confidential` entry also
-  bundles the encryption libraries of Ankr Confidential RPC mode (`@hpke/core`,
-  `@hpke/dhkem-x25519`, `@hpke/common`, `@noble/curves`, `bhttp-ts`, `quicvarint`).
+- **`vrpc-core`** — transport-agnostic ML-DSA-87 verification engine (no
+  blockchain-client deps; runtime deps `@noble/hashes`, `lru-cache` and the
+  internal `@w3tech.io/dstack-verify` module; ML-DSA-87 from
+  `@noble/post-quantum`, bundled). Owns the pre-image, signature check, replay
+  window, attestation fetch/correlation, and the typed error family. Its
+  `@w3tech.io/vrpc-core/confidential` entry also bundles the encryption libraries
+  of Ankr Confidential RPC mode (`@hpke/core`, `@hpke/hybridkem-x-wing`,
+  `@hpke/common`, `mlkem`, `@noble/curves`, `bhttp-ts`, `quicvarint`), all pure
+  JS.
 - **`vrpc-ethers`** — `VrpcProvider`, an ethers v6 `JsonRpcProvider` drop-in that
   verifies each response in `_send` before `JSON.parse`.
 - **`vrpc-viem`** — `vrpcHttp()`, a verifiable drop-in for viem's `http()`
@@ -238,45 +261,59 @@ and derives the attestation leg (`/attestation`) itself via
 
 ### How `core` + the verifier work (the order matters)
 
-`vrpc-core`'s `verifyResponse()` does the per-response crypto
-(`packages/core/src/verify.ts`, `preimage.ts`):
+`vrpc-core`'s `verifyResponse(req, res, headers, { chainId, pubkey })` does the
+per-response crypto (`packages/core/src/verify.ts`, `preimage.ts`). `pubkey` is
+required: the 2592-byte ML-DSA-87 key of a version 2 attestation the caller
+verified.
 
-1. Read headers `vRPC-Signature`, `vRPC-Pubkey`, `vRPC-Timestamp`
-   (+ optional `vRPC-NodeId`); missing → `MissingHeader`.
-2. Validate shapes (`signature` `0x`+128 hex, `pubkey` `0x`+64 hex, timestamp
-   decimal); malformed → `MalformedHeader`.
-3. Rebuild the **same 104-byte pre-image** the sidecar signed (§2 table).
-4. Ed25519-verify the signature over that pre-image (`@noble/ed25519`); fail →
+1. Read headers `vRPC-Signature-MLDSA`, `vRPC-Pubkey-MLDSA`, `vRPC-Timestamp`
+   (+ optional `vRPC-NodeId`); missing → `MissingHeader`. A missing
+   `vRPC-Signature-MLDSA` means the node or gateway does not serve ML-DSA-87
+   signatures (a sidecar older than 0.6.0, or a gateway that drops the header).
+2. Validate shapes (signature: standard base64 of 4627 bytes; key identifier:
+   `0x` + 64 lowercase hex; timestamp decimal); malformed → `MalformedHeader`.
+3. `vRPC-Pubkey-MLDSA` must equal `0x` + SHA-256 of `pubkey`; else
    `BadSignature`.
-5. Check `vRPC-Timestamp` is inside the replay window — done *after* signature
+4. Rebuild the **same 104-byte pre-image** the sidecar signed (§2 table).
+5. ML-DSA-87-verify the signature over that pre-image (`@noble/post-quantum`);
+   fail → `BadSignature`.
+6. Check `vRPC-Timestamp` is inside the replay window — done *after* signature
    verify, so a tampered timestamp fails at the crypto layer; stale →
    `StaleTimestamp`.
 
-`TrustedVerifier.verify()` wraps that and adds attestation + key trust, in order
-(`packages/core/src/trusted-verifier.ts`):
+The Ed25519 `vRPC-Signature` / `vRPC-Pubkey` headers are ignored.
 
-1. `verifyResponse()` (the Ed25519 check above).
-2. If the signer pubkey is already in the verified cache and still fresh → return
-   (skip re-attestation).
+`TrustedVerifier.verify()` gets the key by attesting the node, so the attestation
+comes **before** the signature check on a cache miss
+(`packages/core/src/trusted-verifier.ts`, `attestation.ts`):
+
+1. Read and shape-check the headers (steps 1–2 above); a response without them
+   fails before any attestation.
+2. Look up `vRPC-Pubkey-MLDSA` in the attested-key cache (LRU, bounded TTL). Hit →
+   go to step 9.
 3. Read the `nodeId` from the response (`vRPC-NodeId`) — present and required to
    route the fetch when reached via Ankr's multi-node proxy; absent for a single
    direct node.
 4. Generate a fresh random 32-byte nonce.
-5. `fetchAttestation()` → `GET /attestation?nonce=<bare-hex>[&node_id=<id>]`.
-6. **Correlation:** assert the attestation's `pubkey` equals the response signer's
-   pubkey (the attested key actually signed your data).
+5. Fetch `GET /attestation?nonce=<bare-hex>&v=2[&node_id=<id>]`; reject a
+   version 1 answer or a key of the wrong length.
+6. **Correlation:** assert SHA-256 of the attestation's `pubkey` equals the
+   response's `vRPC-Pubkey-MLDSA` (the attested key is the one the header names).
 7. Map to an `AttestationBundle` (incl. the node's `app_compose`) + build the
-   policy.
-8. `verifyDstackAttestation(bundle, policy)` (see below).
-9. Cache the pubkey **only after** verification resolves (fail-closed), for a
-   bounded time, so later responses from the same key skip re-attestation.
+   policy with the version 2 binding of both keys and the nonce;
+   `verifyDstackAttestation(bundle, policy)` (see below).
+8. Cache the key **only after** verification resolves (fail-closed), so later
+   responses that name the same key skip re-attestation. Concurrent misses for
+   one key share one attestation.
+9. Verify the response with the attested key (steps 3–6 of `verifyResponse`).
 
 `dstack-verify`'s `verifyDstackAttestation(bundle, policy): Promise<void>` —
 resolves on success, throws `AttestationError(chkId, detail)` on failure
 (`packages/dstack-verify/src/verify.ts`):
 
-- **CHK-A1 (real, unconditional):** `report_data[0:32] == expectedPubkey` (binds
-  the signing key — defeats swapped-key / wrong-node) **and**
+- **CHK-A1 (real, unconditional):** `report_data[0:32] == expectedPubkey` (core
+  passes the version 2 digest of the ML-DSA-87 and X-Wing keys, so it binds both
+  keys — defeats swapped-key / wrong-node) **and**
   `report_data[32:64] == expectedNonce` (freshness / anti-replay). Runs first,
   unconditionally.
 - **CHK-A2 (self-consistency only):** when both `app_compose` and `compose_hash`
@@ -288,7 +325,9 @@ Callers of `TrustedVerifier` never see `AttestationError`. Core rethrows it as
 `AttestationFailed` (`reason: "check"`, with its `chkId`), or as
 `AttestationUnavailable` (`reason: "verifier"`) when the hardware verifier is
 unavailable. A pubkey mismatch (step 6) is `AttestationFailed`
-(`reason: "pubkey-mismatch"`). A failed fetch, a non-2xx answer or the 60 s
+(`reason: "pubkey-mismatch"`); a version 1 answer is `AttestationFailed`
+(`reason: "report-data-version"`); a malformed answer, a wrong key length
+included, is `AttestationFailed` (`reason: "malformed"`). A failed fetch, a non-2xx answer or the 60 s
 deadline is `AttestationUnavailable` (`packages/core/src/attestation.ts`).
 
 Verification of the **full attestation chain of trust** inside this SDK is still
@@ -304,7 +343,7 @@ run it against the sidecar's quote rather than waiting on this SDK's verifier:
 <https://github.com/Dstack-TEE/dstack/tree/master/verifier>.
 
 **Maturity (state plainly only if asked, don't dwell):** the signing/verification
-path (Ed25519 signature, freshness, chain binding, key correlation, CHK-A1, CHK-A2)
+path (ML-DSA-87 signature, freshness, chain binding, key correlation, CHK-A1, CHK-A2)
 is implemented and fail-closed today. Together with the mandatory, always-on cloud
 hardware-signature check (a `HardwareVerifier` that delegates the quote verdict to Phala's hosted endpoint
 and binds it to the signer + compose hash), this implements the **minimal end-to-end
@@ -333,31 +372,35 @@ SDK automates) is:
 1. **Derive the endpoints** from the one URL (the explicit vRPC route): RPC leg
    is the URL as-is, attestation leg appends `/attestation`.
 2. **Make the RPC call**, keeping the **raw response bytes** and the response
-   **headers** (`vRPC-Signature`, `vRPC-Pubkey`, `vRPC-Timestamp`).
-3. **Rebuild the 104-byte pre-image**: `sha256(chain_id)`(32B) ‖
-   `sha256(request_body)`(32B) ‖ `sha256(response_body)`(32B) ‖
-   `timestamp_ms`(8B LE), using the plaintext (decoded) bodies.
-4. **Ed25519-verify** `vRPC-Signature` over that pre-image using `vRPC-Pubkey`.
-   Fail → reject.
-5. **Check freshness**: `vRPC-Timestamp` within the replay window. Stale → reject.
-6. **Check chain binding**: the `chain_id` in the pre-image must equal the chain
-   you pinned/expected. Mismatch → reject.
-7. **Fetch attestation** with a **fresh random 32-byte nonce**:
-   `GET …/attestation?nonce=<hex>[&node_id=<id>]`. `node_id` comes from the
+   **headers** (`vRPC-Signature-MLDSA`, `vRPC-Pubkey-MLDSA`, `vRPC-Timestamp`).
+3. **Fetch attestation** with a **fresh random 32-byte nonce**:
+   `GET …/attestation?nonce=<hex>&v=2[&node_id=<id>]`. `node_id` comes from the
    response's `vRPC-NodeId` header. It is optional against a single direct node,
    but **required when going through Ankr** — Ankr proxies across many nodes, so
    without `node_id` the attestation fetch can't be routed to the node that
-   signed and fails closed.
-8. **Correlate**: the attestation `pubkey` must equal the response's `vRPC-Pubkey`.
-9. **Bind to hardware (CHK-A1)**: in the quote's `report_data`, assert
-   `[0:32] == pubkey` and `[32:64] == your nonce`.
-10. **Compose check (CHK-A2)**: when both are present, verify the node's claimed
-    `app_compose` against its `composeHash` (`sha256(utf8(app_compose)) ==
-    composeHash`). This is a self-consistency check; both values come from the node.
-11. *(In development)* verification of the full attestation chain of trust — see
+   signed and fails closed. The answer must have `reportDataVersion: 2`.
+4. **Correlate**: SHA-256 of the attestation `pubkey` must equal the response's
+   `vRPC-Pubkey-MLDSA`.
+5. **Bind to hardware (CHK-A1)**: in the quote's `report_data`, assert
+   `[0:32] == sha256("vRPC-REPORTDATA-v2" ‖ pubkey ‖ encryptionPubkey)` and
+   `[32:64] == your nonce`.
+6. **Compose check (CHK-A2)**: when both are present, verify the node's claimed
+   `app_compose` against its `composeHash` (`sha256(utf8(app_compose)) ==
+   composeHash`). This is a self-consistency check; both values come from the node.
+7. **Hardware verdict**: the TDX quote is checked by the hardware verifier (the
+   Phala cloud verifier by default).
+8. **Rebuild the 104-byte pre-image**: `sha256(chain_id)`(32B) ‖
+   `sha256(request_body)`(32B) ‖ `sha256(response_body)`(32B) ‖
+   `timestamp_ms`(8B LE), using the plaintext (decoded) bodies.
+9. **ML-DSA-87-verify** `vRPC-Signature-MLDSA` over that pre-image with the
+   attested `pubkey`. Fail → reject.
+10. **Check freshness**: `vRPC-Timestamp` within the replay window. Stale → reject.
+11. **Check chain binding**: the `chain_id` in the pre-image must equal the chain
+    you pinned/expected. Mismatch → reject (the signature fails).
+12. *(In development)* verification of the full attestation chain of trust — see
     Phala's [chain-of-trust guide](https://docs.phala.com/phala-cloud/attestation/chain-of-trust).
-12. **Trust decision**: only if all enforced checks pass do you accept the data —
-    otherwise fail closed. The SDK does all of the above automatically and never
+13. **Trust decision**: only if all enforced checks pass do you accept the data —
+    otherwise fail closed. Steps 3–7 run once per node key and are cached. The SDK does all of the above automatically and never
     returns unverified data.
 
 The simplest answer for most users: **"Use the `@w3tech.io/vrpc-ethers` or
@@ -386,34 +429,37 @@ const provider = new VrpcProvider("https://rpc.ankr.com/eth_vrpc", 1, {
 // viem: vrpcHttp(url, { headers, logger: createConsoleLogger() })
 ```
 
-Events, in order: `verify.start` → `preimage.computed` → `signature.checked` →
-`timestamp.checked` → `cache.lookup` → `attestation.fetch` →
+Events, in order: `verify.start` → `cache.lookup` → `attestation.fetch` →
 `attestation.correlation` → `attestation.received` → `attestation.fieldChecks`
 (CHK-A1/A2) → `hardware.verify` (TDX quote checked by the cloud/hardware
-verifier) → `cache.store`. The first request to a node runs the full attestation
-+ hardware verify; later requests hit the pubkey cache and skip to per-response
-signature verification.
+verifier) → `cache.store` → `preimage.computed` → `signature.checked` →
+`timestamp.checked`. The first request to a node runs the full attestation
++ hardware verify; later requests hit the key cache and go from `cache.lookup`
+straight to `preimage.computed`.
 
 ---
 
 ## 5. Ankr Confidential RPC mode
 
 In Ankr Confidential RPC mode every request and every answer is encrypted end to
-end to one attested node. The SDK attests the node and pins it, encrypts each
-request to the node's attested key, checks the node's signature on the answer,
-and only then decrypts it. Sealed requests go to `<url>/confidential`
+end to one attested node. The SDK attests the node (version 2 attestation) and
+pins it, encrypts each request to the node's attested X-Wing `encryptionPubkey`,
+checks the node's ML-DSA-87 signature on the answer, and only then decrypts it. Sealed requests go to `<url>/confidential`
 (`deriveVrpcUrls`, `packages/core/src/vrpc-url.ts`).
 
 - The gateway still sees that a call happened, the API key, the chain, the pinned
   node, sizes, status and timing. It cannot see the method, parameters, path or
   body. The node inside the TEE sees the request in plaintext.
+- Encryption: Oblivious HTTP + Binary HTTP with HPKE suite X-Wing (KEM `0x647a`,
+  a hybrid of ML-KEM-768 and X25519, so post-quantum), HKDF-SHA256, AES-256-GCM;
+  `key_id` 1 (`packages/core/src/ohttp.ts`). Pure JS: no WebCrypto X25519 needed.
 - There is no forward secrecy: the encryption key is the node's long-term attested
-  signing key.
+  X-Wing key.
 - Switch it on: ethers `new VrpcProvider(url, chainId, { confidential: true })`,
   viem `vrpcHttp(url, { confidential: true })`, proxy `--confidential`, or
   `ConfidentialClient` from `@w3tech.io/vrpc-core/confidential`. The chain id is
   required (viem: set `chain` on the client).
-- Nodes need sidecar `v0.5.2` or later.
+- Nodes need sidecar `v0.6.0` or later.
 - The attestation answer must carry `vRPC-NodeId`; without it the call fails with
   `AttestationUnavailable` (`reason: "node-id-missing"`).
 

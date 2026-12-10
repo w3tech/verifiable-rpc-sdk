@@ -2,27 +2,27 @@ import { readFileSync } from "node:fs";
 import { extract } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes, hexToBytes } from "@noble/hashes/utils.js";
-import { createRecipient, x25519SecretFromSeed } from "@w3tech.io/vrpc-test-support";
+import { createRecipient, nodeKeys } from "@w3tech.io/vrpc-test-support";
 import vectors from "@w3tech.io/vrpc-test-support/vectors/sidecar-confidential.json";
 import { describe, expect, test } from "vitest";
 import { decodeInnerResponse, encodeInnerRequest } from "../src/bhttp";
 import { ConfidentialDecryptFailed, InvalidInnerRequest } from "../src/errors";
-import { nodeKeyFromEd25519 } from "../src/node-session";
 import { createSuite, openResponse, type ResponseOpener, sealRequest } from "../src/ohttp";
+import { reportDataV2Binding } from "../src/post-quantum";
 
-// w3tech/verifiable-rpc-sidecar tests/vectors/confidential.json at main merge
-// 8a9a4f482326fcdae5fe9b342d45399e5f996f7d, sha256 342cb863ddcf741f78a984ebbb28c2672f9c1dc9cc69084e1fba5b8e625b2075.
-const VECTORS_SHA256 = "342cb863ddcf741f78a984ebbb28c2672f9c1dc9cc69084e1fba5b8e625b2075";
+// w3tech/verifiable-rpc-sidecar tests/vectors/confidential.json at tag v0.6.0
+// (059022ddb2f57433602c4e3519541942463e058d).
+const VECTORS_SHA256 = "709087d4cbcda20afe22a21b18f72c168c109d0b773c4f67444cd3f9507475a8";
 const VECTORS_FILE = new URL(
   import.meta.resolve("@w3tech.io/vrpc-test-support/vectors/sidecar-confidential.json"),
 );
-const HDR = "00002000010002";
+const HDR = "01647a00010002";
 const utf8 = new TextEncoder();
 
-type Envelope = (typeof vectors.envelopes)[number];
+type Envelope = (typeof vectors.xwing_envelopes)[number];
 
-const [keys] = vectors.key_conversion;
-if (keys === undefined) throw new Error("missing key conversion vector");
+const [keys] = vectors.xwing_key_derivation;
+if (keys === undefined) throw new Error("missing X-Wing key derivation vector");
 
 function contentType(fields: readonly { name: string; value: string }[]): string | undefined {
   return fields.find((field) => field.name === "content-type")?.value;
@@ -39,8 +39,8 @@ function innerRequest(envelope: Envelope) {
 }
 
 async function opener(envelope: Envelope): Promise<ResponseOpener> {
-  const suite = createSuite("js");
-  const recipientKey = await suite.kem.importKey("raw", hexToBytes(envelope.skR).buffer, false);
+  const suite = createSuite();
+  const recipientKey = await suite.kem.deserializePrivateKey(hexToBytes(envelope.skR).buffer);
   const context = await suite.createRecipientContext({
     recipientKey,
     enc: hexToBytes(envelope.enc),
@@ -50,7 +50,7 @@ async function opener(envelope: Envelope): Promise<ResponseOpener> {
 }
 
 function envelope(name: string): Envelope {
-  const found = vectors.envelopes.find((candidate) => candidate.name === name);
+  const found = vectors.xwing_envelopes.find((candidate) => candidate.name === name);
   if (found === undefined) throw new Error(`missing envelope ${name}`);
   return found;
 }
@@ -60,32 +60,66 @@ describe("sidecar known-answer vectors", () => {
     expect(bytesToHex(sha256(readFileSync(VECTORS_FILE)))).toBe(VECTORS_SHA256);
   });
 
-  test("use the contract suite", () => {
-    expect(vectors.suite).toEqual({ key_id: 0, kem_id: 0x0020, kdf_id: 0x0001, aead_id: 0x0002 });
-    expect(vectors.envelopes.length).toBe(2);
-    for (const { hdr, enc, encapsulated_request } of vectors.envelopes) {
+  test("use the X-Wing suite", () => {
+    expect(vectors.xwing_suite).toEqual({
+      key_id: 1,
+      kem_id: 0x647a,
+      kdf_id: 0x0001,
+      aead_id: 0x0002,
+    });
+    expect(vectors.xwing_envelopes.length).toBe(2);
+    for (const { hdr, enc, encapsulated_request } of vectors.xwing_envelopes) {
       expect(hdr).toBe(HDR);
+      expect(enc.length).toBe(1120 * 2);
       expect(encapsulated_request.startsWith(hdr + enc)).toBe(true);
     }
   });
 
-  test("convert the Ed25519 node key", () => {
-    expect(bytesToHex(nodeKeyFromEd25519(hexToBytes(keys.ed25519_public_key)))).toBe(keys.pkR);
-    expect(bytesToHex(x25519SecretFromSeed(hexToBytes(keys.seed)))).toBe(keys.skR);
-    for (const { skR, pkR } of vectors.envelopes) {
+  test("derive the X-Wing key from the node seed", async () => {
+    expect(keys.info).toBe("vRPC X-Wing decapsulation key v1");
+    const derived = nodeKeys(hexToBytes(keys.seed)).xwing;
+    expect(bytesToHex(derived.secretKey)).toBe(keys.skR);
+    expect(bytesToHex(derived.publicKey)).toBe(keys.pkR);
+    const suite = createSuite();
+    const recipientKey = await suite.kem.deserializePrivateKey(hexToBytes(keys.skR).buffer);
+    expect(recipientKey).toBeDefined();
+    for (const { skR, pkR } of vectors.xwing_envelopes) {
       expect(skR).toBe(keys.skR);
       expect(pkR).toBe(keys.pkR);
     }
   });
 
+  test("bind both keys into the version 2 report data", () => {
+    const [vector] = vectors.report_data_v2;
+    if (vector === undefined) throw new Error("missing report data vector");
+    const derived = nodeKeys(hexToBytes(vector.seed));
+    expect(bytesToHex(derived.mldsa.publicKey)).toBe(vector.mldsa_pubkey);
+    expect(bytesToHex(derived.xwing.publicKey)).toBe(vector.xwing_pubkey);
+    const binding = reportDataV2Binding(
+      hexToBytes(vector.mldsa_pubkey),
+      hexToBytes(vector.xwing_pubkey),
+    );
+    expect(`${binding.slice(2)}${vector.user_nonce}`).toBe(vector.report_data);
+  });
+
+  test.each(vectors.xwing_rejected_requests.map((vector) => [vector.name, vector] as const))(
+    "the recipient rejects %s",
+    async (_, vector) => {
+      const [result] = await Promise.allSettled([
+        createRecipient(hexToBytes(keys.seed)).openRequest(hexToBytes(vector.encapsulated_request)),
+      ]);
+      expect(result?.status).toBe("rejected");
+    },
+  );
+
   test("encode the JSON-RPC request byte for byte", async () => {
-    const vector = envelope("post-json-rpc");
+    const vector = envelope("xwing-post-json-rpc");
     const bytes = await encodeInnerRequest(innerRequest(vector));
     expect(bytesToHex(bytes)).toBe(vector.bhttp_request);
   });
 
   test("reject the request path the sidecar answers with a bad request", async () => {
-    const vector = envelope("inner-error-bad-request");
+    const vector = envelope("xwing-inner-error-bad-request");
     expect(vector.outer_status).toBe(400);
     const [result] = await Promise.allSettled([encodeInnerRequest(innerRequest(vector))]);
     expect(result?.status).toBe("rejected");
@@ -94,7 +128,7 @@ describe("sidecar known-answer vectors", () => {
     expect((error as InvalidInnerRequest).reason).toBe("path");
   });
 
-  describe.each(vectors.envelopes.map((vector) => [vector.name, vector] as const))(
+  describe.each(vectors.xwing_envelopes.map((vector) => [vector.name, vector] as const))(
     "envelope %s",
     (_, vector) => {
       test("opens at the recipient", async () => {
@@ -108,9 +142,9 @@ describe("sidecar known-answer vectors", () => {
         const sealed = await sealRequest(hexToBytes(vector.pkR), hexToBytes(vector.bhttp_request));
         const hdrLength = HDR.length / 2;
         expect(bytesToHex(sealed.body.subarray(0, hdrLength))).toBe(vector.hdr);
-        const suite = createSuite("js");
+        const suite = createSuite();
         const enc = sealed.body.subarray(hdrLength, hdrLength + suite.kem.encSize);
-        const recipientKey = await suite.kem.importKey("raw", hexToBytes(vector.skR).buffer, false);
+        const recipientKey = await suite.kem.deserializePrivateKey(hexToBytes(vector.skR).buffer);
         const context = await suite.createRecipientContext({
           recipientKey,
           enc,
@@ -122,7 +156,7 @@ describe("sidecar known-answer vectors", () => {
 
       test("derives the sidecar's response key and nonce", async () => {
         expect(vector.encapsulated_response.startsWith(vector.response_nonce)).toBe(true);
-        const suite = createSuite("js");
+        const suite = createSuite();
         const salt = concatBytes(hexToBytes(vector.enc), hexToBytes(vector.response_nonce));
         const prk = extract(sha256, hexToBytes(vector.export_secret), salt);
         const key = await suite.kdf.expand(prk, utf8.encode("key"), suite.aead.keySize);
