@@ -69,7 +69,7 @@
   },
   "dependencies": {
     "@w3tech.io/vrpc-core": "workspace:*",
-    "undici": "^8.12.1"
+    "undici": "^8.14.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
