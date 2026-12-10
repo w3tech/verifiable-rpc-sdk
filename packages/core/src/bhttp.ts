@@ -104,8 +104,11 @@ export async function encodeInnerRequest(request: InnerRequest): Promise<Uint8Ar
   try {
     const init: RequestInit = { method: request.method, headers: fields };
     if (request.body !== undefined) init.body = request.body;
+    // The path and the header section are limited above, each on its own as the node
+    // limits them; the library's default caps both together at 64 KiB.
     return await new BHttpEncoder().encodeRequest(
       new Request(`https://localhost${request.path}`, init),
+      { maxMetadataSize: Number.MAX_SAFE_INTEGER },
     );
   } catch {
     // The platform error may quote the path.
@@ -123,7 +126,10 @@ function firstStatus(bytes: Uint8Array): number {
   } catch {
     throw new MalformedConfidentialResponse("decode-failed");
   }
-  if (status === undefined) throw new MalformedConfidentialResponse("decode-failed");
+  // bhttp-ts accepts a message that ends after the status (RFC 9458 Appendix A); RFC 9292 does not.
+  if (status === undefined || 1 + status.bytesRead === bytes.length) {
+    throw new MalformedConfidentialResponse("decode-failed");
+  }
   return status.value;
 }
 
@@ -133,7 +139,10 @@ export async function decodeInnerResponse(bytes: Uint8Array): Promise<InnerRespo
   const status = firstStatus(bytes);
   if (status >= 100 && status < 200) throw new MalformedConfidentialResponse("informational");
   try {
-    const response = new BHttpDecoder().decodeResponse(bytes);
+    // The answer is authenticated and its size bounded before it is decoded.
+    const response = new BHttpDecoder({ maxMetadataSize: Number.MAX_SAFE_INTEGER }).decodeResponse(
+      bytes,
+    );
     const body =
       NULL_BODY_STATUSES.has(response.status) || response.body === null
         ? new Uint8Array(0)
