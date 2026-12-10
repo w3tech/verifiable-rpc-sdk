@@ -211,7 +211,8 @@ method, path, query and body.
   | `504` | `urn:vrpc:error:upstream-timeout` |
 
 - An inner `204`, `205` or `304` is returned with that status and an empty
-  body.
+  body. One that carries content is `MalformedConfidentialResponse`
+  (reason `decode-failed`).
 - A single call and a JSON-RPC batch are both one encrypted request.
 - An aborted call rejects with the caller's `signal.reason` and carries no
   `executed` field.
