@@ -18,6 +18,8 @@ const PINNED_REQUEST =
 const JSON_TYPE = "application/json";
 const PROCESSING_THEN_OK = "0140660040c80002686900";
 const utf8 = new TextEncoder();
+// The node limits the path and the header section separately, not their sum.
+const nodeDecoder = new BHttpDecoder({ maxMetadataSize: Number.MAX_SAFE_INTEGER });
 
 async function encode(request: InnerRequest): Promise<Uint8Array> {
   const bytes = await encodeInnerRequest(request);
@@ -136,7 +138,7 @@ describe("encodeInnerRequest", () => {
     labelled(["/", "/x?y=%zz", "/eth?a=1&b=2", "/x?a=[1]|{2}^`\\/..?", `/${"a".repeat(65533)}`]),
   )("keeps path %s unchanged", async (_, path) => {
     const bytes = await encode({ method: "GET", path });
-    expect(pathAndQuery(new BHttpDecoder().decodeRequest(bytes))).toBe(path);
+    expect(pathAndQuery(nodeDecoder.decodeRequest(bytes))).toBe(path);
   });
 
   test.each([
@@ -149,7 +151,7 @@ describe("encodeInnerRequest", () => {
 
   test("limits the serialized path to 65534 bytes", async () => {
     const bytes = await encode({ method: "GET", path: `/?${"'".repeat(21844)}` });
-    expect(pathAndQuery(new BHttpDecoder().decodeRequest(bytes))).toBe(`/?${"%27".repeat(21844)}`);
+    expect(pathAndQuery(nodeDecoder.decodeRequest(bytes))).toBe(`/?${"%27".repeat(21844)}`);
   });
 
   test.each([
@@ -269,13 +271,21 @@ describe("decodeInnerResponse", () => {
   });
 
   test.each([
-    [204, "0140cc0002686900"],
-    [205, "0140cd0002686900"],
-    [304, "0141300002686900"],
+    [204, "0140cc000000"],
+    [205, "0140cd000000"],
+    [304, "014130000000"],
   ])("returns no body for status %i", async (status, hex) => {
     const response = await decodeInnerResponse(hexToBytes(hex));
     expect(response.status).toBe(status);
     expect(response.body.length).toBe(0);
+  });
+
+  test.each([
+    [204, "0140cc0002686900"],
+    [205, "0140cd0002686900"],
+    [304, "0141300002686900"],
+  ])("rejects content on status %i", async (_, hex) => {
+    await expectMalformed(hex, "decode-failed");
   });
 
   test.each([

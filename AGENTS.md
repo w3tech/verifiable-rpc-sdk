@@ -17,18 +17,18 @@ nodes older than 0.6.0 need SDK 0.4.x.
 
 ## Commands
 
-| Action           | Command                                                                                              |
-| ---------------- | ---------------------------------------------------------------------------------------------------- |
-| Install          | `pnpm install`                                                                                       |
-| Test (whole workspace) | `pnpm -r test` (from repo root)                                                                |
-| Unit test only   | per-package: `cd packages/core && pnpm run test:unit` (or `pnpm --filter '@w3tech.io/vrpc-core' test:unit`) |
-| Integration test | per-package: `cd packages/core && DSTACK_SIMULATOR_BIN=… DSTACK_SIMULATOR_FIXTURES_DIR=… SIDECAR_BIN=… pnpm run test:integration` (or via `pnpm --filter '@w3tech.io/vrpc-core' test:integration`); `@w3tech.io/vrpc-ethers`, `@w3tech.io/vrpc-viem` and `@w3tech.io/vrpc-proxy` have the same `test:integration` script |
-| Lint             | `pnpm run lint`                                                                                      |
-| Format check     | `pnpm run format:check`                                                                              |
-| Format fix       | `pnpm run format`                                                                                    |
-| Typecheck        | `pnpm -r typecheck` (root fans out: `pnpm -r typecheck`; per-package leaf is `tsc --noEmit`) |
-| Static checks    | `pnpm run check` (runs every `check:*` script; after `pnpm -r build`; `check:deps` needs Node 22, 24 or 26 and later, dependency-cruiser does not run on Node 25); update the API reports: `pnpm run api:update`; coverage: `pnpm run test:coverage` |
-| Docker build     | `docker build -t vrpc-proxy .` (root `Dockerfile`; amd64 production image). The docker-only bundle step alone: `pnpm --filter '@w3tech.io/vrpc-proxy' run build:docker` |
+| Action                 | Command                                                                                                                                                                                                                                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Install                | `pnpm install`                                                                                                                                                                                                                                                                                                           |
+| Test (whole workspace) | `pnpm -r test` (from repo root)                                                                                                                                                                                                                                                                                          |
+| Unit test only         | per-package: `cd packages/core && pnpm run test:unit` (or `pnpm --filter '@w3tech.io/vrpc-core' test:unit`)                                                                                                                                                                                                              |
+| Integration test       | per-package: `cd packages/core && DSTACK_SIMULATOR_BIN=… DSTACK_SIMULATOR_FIXTURES_DIR=… SIDECAR_BIN=… pnpm run test:integration` (or via `pnpm --filter '@w3tech.io/vrpc-core' test:integration`); `@w3tech.io/vrpc-ethers`, `@w3tech.io/vrpc-viem` and `@w3tech.io/vrpc-proxy` have the same `test:integration` script |
+| Lint                   | `pnpm run lint`                                                                                                                                                                                                                                                                                                          |
+| Format check           | `pnpm run format:check`                                                                                                                                                                                                                                                                                                  |
+| Format fix             | `pnpm run format`                                                                                                                                                                                                                                                                                                        |
+| Typecheck              | `pnpm -r typecheck` (root fans out: `pnpm -r typecheck`; per-package leaf is `tsc --noEmit`)                                                                                                                                                                                                                             |
+| Static checks          | `pnpm run check` (runs every `check:*` script; after `pnpm -r build`; `check:deps` needs Node 22, 24 or 26 and later, dependency-cruiser does not run on Node 25); update the API reports: `pnpm run api:update`; coverage: `pnpm run test:coverage`                                                                     |
+| Docker build           | `docker build -t vrpc-proxy .` (root `Dockerfile`; amd64 production image). The docker-only bundle step alone: `pnpm --filter '@w3tech.io/vrpc-proxy' run build:docker`                                                                                                                                                  |
 
 ## Pre-push gate (mandatory)
 
@@ -71,10 +71,10 @@ simulator fixtures are not self-consistent); it is test code only.
 
 **Required env vars (any unset → integration suite skips cleanly):**
 
-| Var                             | Example                                                         |
-| ------------------------------- | --------------------------------------------------------------- |
-| `DSTACK_SIMULATOR_BIN`          | `/path/to/dstack-simulator`                                     |
-| `DSTACK_SIMULATOR_FIXTURES_DIR` | `/path/to/dstack/sdk/simulator`                                 |
+| Var                             | Example                                                           |
+| ------------------------------- | ----------------------------------------------------------------- |
+| `DSTACK_SIMULATOR_BIN`          | `/path/to/dstack-simulator`                                       |
+| `DSTACK_SIMULATOR_FIXTURES_DIR` | `/path/to/dstack/sdk/simulator`                                   |
 | `SIDECAR_BIN`                   | `/path/to/verifiable-rpc-sidecar/target/debug/rpc-attest-sidecar` |
 
 The simulator of the dstack TEE (trusted execution environment) is built from the public
@@ -143,39 +143,39 @@ variables set.
 
 ## Source layout
 
-| File                          | Responsibility                                                                                                                                                                            |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core/src/index.ts`  | Public barrel re-exporting `TrustedVerifier`, `verifyResponse`/`isSignedVrpcResponse`, `fetchAttestation`, `createOpenSession`, `checkOptions`, `LazyConfidentialClient`, the error family, `buildPreImage`, `parseChainId`, and `deriveVrpcUrls`. |
-| `packages/core/src/errors.ts` | Every SDK error (`VrpcError` root, `VerificationError` and `UnavailableError` families, `InvalidOption`) and `mayHaveExecuted`; published as entry `@w3tech.io/vrpc-core/errors`. |
-| `packages/dstack-verify/src/verify-steps.ts`| `computeComposeHash` (`sha256(utf8(app_compose))` bare-hex, used by CHK-A2) + `parseReportData` (CHK-A1). Lives here — compose-hash is a dstack/TDX concept. |
-| `packages/proxy/src/pipeline.ts` | Open mode: forward the request verbatim, verify the signed answer with `TrustedVerifier` fail-closed, relay the original bytes. Ankr Confidential RPC mode: `packages/proxy/src/confidential.ts`. Server factory: `server.ts`; CLI entry: `packages/proxy/src/cli.ts` (`vrpc-proxy` bin), flags in `config.ts`. |
-| `packages/test-support/src` | Shared test kit (`@w3tech.io/vrpc-test-support`, private): signing, mocks, the test node server (`server.ts`), the built-adapter checks (`adapter.ts`), the integration stack (`interop.ts`). |
-| `tsconfig.base.json`          | Strict TS config (target ESNext, moduleResolution bundler, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`). Root `tsconfig.json` only `extends` it with `files: []`; each package's `tsconfig.json` extends it too.        |
-| `biome.json`                  | Biome lint + formatter config (root).                                                                                                                                                     |
-| `.github/workflows/ci.yml`    | CI workflow — the pre-push gate on push/PR, plus the per-package node-floor tests and the core browser suite. |
-| `Dockerfile`                  | Root multi-stage image (node:26-slim builder → distroless nodejs26 runtime, amd64, single self-contained `cli.js`). Publishes to GHCR (GitHub Container Registry) as `ghcr.io/w3tech/vrpc-proxy`.                               |
-| `packages/proxy/tsup.docker.config.ts` | Docker-only tsup config — bundles everything (`noExternal`) into one `cli.js` for the distroless stage. Kept out of the npm package (not in the `files` whitelist).                        |
-| `.github/workflows/docker-test-build.yml` | On push and PR (path-filtered): build + in-container smoke, gha layer cache, no registry push. Pre-tag validation.                                                             |
-| `.github/workflows/publish.yml` (`docker` job) | On `v*` tag: hermetic (`no-cache`) build + GHCR push, cosign keyless sign, double `attest-build-provenance` (image digest + bundle file). Parallel to the `npm` job. |
+| File                                           | Responsibility                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core/src/index.ts`                   | Public barrel re-exporting `TrustedVerifier`, `verifyResponse`/`isSignedVrpcResponse`, `fetchAttestation`, `createOpenSession`, `checkOptions`, `LazyConfidentialClient`, the error family, `buildPreImage`, `parseChainId`, and `deriveVrpcUrls`.                                                              |
+| `packages/core/src/errors.ts`                  | Every SDK error (`VrpcError` root, `VerificationError` and `UnavailableError` families, `InvalidOption`) and `mayHaveExecuted`; published as entry `@w3tech.io/vrpc-core/errors`.                                                                                                                               |
+| `packages/dstack-verify/src/verify-steps.ts`   | `computeComposeHash` (`sha256(utf8(app_compose))` bare-hex, used by CHK-A2) + `parseReportData` (CHK-A1). Lives here — compose-hash is a dstack/TDX concept.                                                                                                                                                    |
+| `packages/proxy/src/pipeline.ts`               | Open mode: forward the request verbatim, verify the signed answer with `TrustedVerifier` fail-closed, relay the original bytes. Ankr Confidential RPC mode: `packages/proxy/src/confidential.ts`. Server factory: `server.ts`; CLI entry: `packages/proxy/src/cli.ts` (`vrpc-proxy` bin), flags in `config.ts`. |
+| `packages/test-support/src`                    | Shared test kit (`@w3tech.io/vrpc-test-support`, private): signing, mocks, the test node server (`server.ts`), the built-adapter checks (`adapter.ts`), the integration stack (`interop.ts`).                                                                                                                   |
+| `tsconfig.base.json`                           | Strict TS config (target ESNext, moduleResolution bundler, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`). Root `tsconfig.json` only `extends` it with `files: []`; each package's `tsconfig.json` extends it too.                                                                                   |
+| `biome.json`                                   | Biome lint + formatter config (root).                                                                                                                                                                                                                                                                           |
+| `.github/workflows/ci.yml`                     | CI workflow — the pre-push gate on push/PR, plus the per-package node-floor tests and the core browser suite.                                                                                                                                                                                                   |
+| `Dockerfile`                                   | Root multi-stage image (node:26-slim builder → distroless nodejs26 runtime, amd64, single self-contained `cli.js`). Publishes to GHCR (GitHub Container Registry) as `ghcr.io/w3tech/vrpc-proxy`.                                                                                                               |
+| `packages/proxy/tsup.docker.config.ts`         | Docker-only tsup config — bundles everything (`noExternal`) into one `cli.js` for the distroless stage. Kept out of the npm package (not in the `files` whitelist).                                                                                                                                             |
+| `.github/workflows/docker-test-build.yml`      | On push and PR (path-filtered): build + in-container smoke, gha layer cache, no registry push. Pre-tag validation.                                                                                                                                                                                              |
+| `.github/workflows/publish.yml` (`docker` job) | On `v*` tag: hermetic (`no-cache`) build + GHCR push, cosign keyless sign, double `attest-build-provenance` (image digest + bundle file). Parallel to the `npm` job.                                                                                                                                            |
 
 ## Where to look first
 
-| Task                                          | Start here                       |
-| --------------------------------------------- | -------------------------------- |
-| Add a field to the public surface             | `packages/core/src/index.ts`     |
-| Add or change an option check                 | `packages/core/src/options.ts` (`checkOptions`) |
-| Adjust lint or format rules                   | `biome.json` (Biome 2.x schema)  |
-| Adjust CI pipeline                            | `.github/workflows/ci.yml`       |
-| Build/publish the proxy container image       | `Dockerfile`, `.github/workflows/docker-test-build.yml` (push) + `publish.yml` `docker` job (tag) |
-| Release runbook (npm + docker, user gates)    | `docs/PUBLISHING.md`             |
-| Change strict-mode TS flags                   | `tsconfig.base.json`             |
-| Add or reuse a test helper shared by packages | `packages/test-support/src` (`@w3tech.io/vrpc-test-support`: private workspace package, imported by package name as a devDependency) |
-| Explain vRPC / the trust model to a user      | `.claude/skills/explain-vrpc/SKILL.md` |
-| Change how a node is attested                 | `packages/core/src/attestation.ts` (`attestNode`) |
-| Change what core enforces on an injected transport | `packages/core/src/transport.ts` (`guardedSend`) |
-| Change open-mode bootstrap, verify or status handling | `packages/core/src/open-session.ts` (`createOpenSession`) |
-| Change how the proxy calls the upstream       | `packages/proxy/src/upstream.ts` (`sendUpstream`) |
-| Change a proxy error status or body           | `packages/proxy/src/errors.ts` (`describeError`) |
+| Task                                                  | Start here                                                                                                                           |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Add a field to the public surface                     | `packages/core/src/index.ts`                                                                                                         |
+| Add or change an option check                         | `packages/core/src/options.ts` (`checkOptions`)                                                                                      |
+| Adjust lint or format rules                           | `biome.json` (Biome 2.x schema)                                                                                                      |
+| Adjust CI pipeline                                    | `.github/workflows/ci.yml`                                                                                                           |
+| Build/publish the proxy container image               | `Dockerfile`, `.github/workflows/docker-test-build.yml` (push) + `publish.yml` `docker` job (tag)                                    |
+| Release runbook (npm + docker, user gates)            | `docs/PUBLISHING.md`                                                                                                                 |
+| Change strict-mode TS flags                           | `tsconfig.base.json`                                                                                                                 |
+| Add or reuse a test helper shared by packages         | `packages/test-support/src` (`@w3tech.io/vrpc-test-support`: private workspace package, imported by package name as a devDependency) |
+| Explain vRPC / the trust model to a user              | `.claude/skills/explain-vrpc/SKILL.md`                                                                                               |
+| Change how a node is attested                         | `packages/core/src/attestation.ts` (`attestNode`)                                                                                    |
+| Change what core enforces on an injected transport    | `packages/core/src/transport.ts` (`guardedSend`)                                                                                     |
+| Change open-mode bootstrap, verify or status handling | `packages/core/src/open-session.ts` (`createOpenSession`)                                                                            |
+| Change how the proxy calls the upstream               | `packages/proxy/src/upstream.ts` (`sendUpstream`)                                                                                    |
+| Change a proxy error status or body                   | `packages/proxy/src/errors.ts` (`describeError`)                                                                                     |
 
 ## Conventions
 

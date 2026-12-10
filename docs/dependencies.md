@@ -31,19 +31,21 @@ shared with other users of the noble libraries.
 Reviewed 2026-10-15. Downloads are for the week 2026-10-06 to 2026-10-12.
 `@noble/post-quantum`, `@hpke/hybridkem-x-wing`, `mlkem` and `@hpke/common` 1.13.0 were reviewed
 2026-12-08 and 2026-12-09; their downloads are for the week 2026-11-30 to 2026-12-06.
+`@hpke/core` 1.10.1, `bhttp-ts` 0.7.2, `quicvarint` 0.2.2 and `playwright` 1.65.2 were reviewed
+2026-12-10; their downloads are for the week 2026-11-30 to 2026-12-06.
 `@noble/post-quantum` 0.8.0 (2026-12-08) was not taken: it was less than a day old at review time.
 
 | Package | Version | License | Maintainers | Latest release | Weekly downloads | Dependencies | Provenance | Known advisories |
 |---|---|---|---|---|---|---|---|---|
-| `@hpke/core` | 1.9.0 | MIT | 1 (Ajitomi Daisuke) | 2026-03-08 | 866,230 | `@hpke/common` | npm signature + SLSA v1 (GitHub Actions) | GHSA-73g8-5h73-26h4 (concurrent `seal` on one context could reuse a nonce) affects `<= 1.7.4`; fixed in 1.7.5. 1.9.0 is not affected, and the SDK seals once per context |
+| `@hpke/core` | 1.10.1 | MIT | 1 (Ajitomi Daisuke) | 2026-11-08 | 1,775,999 | `@hpke/common` | npm signature + SLSA v1 (GitHub Actions) | GHSA-73g8-5h73-26h4 (concurrent `seal` on one context could reuse a nonce) affects `<= 1.7.4`; fixed in 1.7.5. 1.10.1 is not affected, and the SDK seals once per context |
 | `@hpke/hybridkem-x-wing` | 0.7.1 | MIT | 1 (Ajitomi Daisuke) | 2026-11-08 | 26,858 | `@hpke/common`, `mlkem` | npm signature + SLSA v1 | none |
 | `@hpke/common` | 1.13.0 | MIT | 1 (Ajitomi Daisuke) | 2026-11-07 | 1,800,557 | none | npm signature + SLSA v1 | none |
 | `mlkem` | 2.7.2 | MIT | 1 (Ajitomi Daisuke) | 2026-11-22 | 109,719 | none | npm signature + SLSA v1 | none |
 | `@noble/curves` | 2.4.0 | MIT | 1 (Paul Miller); audited (Trail of Bits 2023, Kudelski 2023, Cure53 2024) | 2026-08-27 | 33,397,215 | `@noble/hashes` (exact) | npm signature + SLSA v1, trusted publisher with maintainer approval | none |
 | `@noble/post-quantum` | 0.7.1 | MIT | 1 (Paul Miller); not independently audited, self-audited at 0.6.1 (2026-04) | 2026-08-27 | 2,285,321 | `@noble/curves`, `@noble/hashes`, `@noble/ciphers` (all 2.4.0, exact) | npm signature + SLSA v1 | none |
 | `@noble/hashes` | 2.4.0 | MIT | 1 (Paul Miller) | 2026-08-27 | 97,075,664 | none | npm signature + SLSA v1, trusted publisher with maintainer approval | none |
-| `bhttp-ts` | 0.6.1 | MIT | 1 (Thibault Meunier) | 2026-09-30 | 3,954 | `quicvarint` | npm signature + SLSA v1 (GitHub Actions) | none |
-| `quicvarint` | 0.2.1 | MIT | 1 (Thibault Meunier) | 2026-08-19 | 6,647 | none | npm signature + SLSA v1 (GitHub Actions) | none |
+| `bhttp-ts` | 0.7.2 | MIT | 1 (Thibault Meunier) | 2026-11-28 | 9,716 | `quicvarint` | npm signature + SLSA v1 (GitHub Actions) | none |
+| `quicvarint` | 0.2.2 | MIT | 1 (Thibault Meunier) | 2026-11-18 | 18,854 | none | npm signature + SLSA v1 (GitHub Actions) | none |
 
 Why these libraries:
 
@@ -73,7 +75,7 @@ Development-only packages used to run the tests in a headless browser
 | Package | Version | License | Maintainers | Latest release | Weekly downloads | Dependencies | Provenance | Known advisories |
 |---|---|---|---|---|---|---|---|---|
 | `@vitest/browser-playwright` | 4.1.10 | MIT | 5 (vitest team) | 2026-07-06 (newest 4.1.x; the 5.x line needs vitest 5) | 9,456,790 | `@vitest/browser` 4.1.10, `@vitest/mocker` 4.1.10, `tinyrainbow`; peer `vitest` exactly 4.1.10, `playwright` | npm signature + SLSA v1 | none |
-| `playwright` | 1.64.1 | Apache-2.0 | 5 (Microsoft) | 2026-10-14 | 113,562,399 | `playwright-core` 1.64.1 | npm signature + SLSA v1 | none |
+| `playwright` | 1.65.2 | Apache-2.0 | 5 (Microsoft) | 2026-12-01 | 194,276,687 | `playwright-core` 1.65.2 | npm signature + SLSA v1 | none |
 | `knip` | 6.42.1 | ISC | 1 | 2026-10-19 | 10,907,867 | 12 | npm signature | none |
 | `jscpd` | 5.4.1 | MIT | 1 | 2026-10-09 | 2,125,963 | 0 (+ optional platform binary) | SLSA v1 | none |
 | `dependency-cruiser` | 18.6.0 | MIT | 2 | 2026-10-11 | 3,310,180 | 18 | SLSA v1 | none |

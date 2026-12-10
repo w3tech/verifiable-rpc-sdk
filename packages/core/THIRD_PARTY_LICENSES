@@ -1,7 +1,7 @@
 @w3tech.io/vrpc-core bundles the following third-party packages in its dist; each is distributed under the MIT License.
 
 --------------------------------------------------------------------------------
-@hpke/core 1.9.0
+@hpke/core 1.10.1
 
 MIT License
 
@@ -151,7 +151,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
-bhttp-ts 0.6.1
+bhttp-ts 0.7.2
 
 MIT License
 
@@ -177,7 +177,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
-quicvarint 0.2.1
+quicvarint 0.2.2
 
 Copyright (c) 2025 Thibault Meunier
 
