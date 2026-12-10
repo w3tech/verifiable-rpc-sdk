@@ -3,13 +3,13 @@
 Runnable examples for the verifiable-rpc-sdk. All target Ankr's public
 Arbitrum vRPC endpoint.
 
-| # | Script | What it shows |
-| - | ------ | ------------- |
-| 01 | `01-ethers-client.ts` | Drop-in **ethers** provider (`VrpcProvider`) — `getBlock` / `getBalance`, every response verified before ethers returns it. |
-| 02 | `02-viem-client.ts` | Drop-in **viem** transport (`vrpcHttp`) wired into `createPublicClient` — the same calls, verified inside the transport. |
-| 03 | `03-vrpc-core-walkthrough.ts` | Step-by-step **`@w3tech.io/vrpc-core`**: signed wire → `verifyResponse` → tamper→`BadSignature` → `fetchAttestation` → `TrustedVerifier`. |
-| 04 | `04-proxy.ts` | Local verifying **proxy** (`@w3tech.io/vrpc-proxy`) spawned as a child process — a plain `fetch` client with zero SDK imports gets fail-closed-verified responses. |
-| 05 | `05-confidential.ts` | **Ankr Confidential RPC mode** with ethers (`{ confidential: true }`) and viem (`vrpcHttp(url, { confidential: true })`): attest and pin the node, then the same calls encrypted to it. See the [core README](../packages/core/README.md#ankr-confidential-rpc-mode). |
+| #   | Script                        | What it shows                                                                                                                                                                                                                                                         |
+| --- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 01  | `01-ethers-client.ts`         | Drop-in **ethers** provider (`VrpcProvider`) — `getBlock` / `getBalance`, every response verified before ethers returns it.                                                                                                                                           |
+| 02  | `02-viem-client.ts`           | Drop-in **viem** transport (`vrpcHttp`) wired into `createPublicClient` — the same calls, verified inside the transport.                                                                                                                                              |
+| 03  | `03-vrpc-core-walkthrough.ts` | Step-by-step **`@w3tech.io/vrpc-core`**: signed wire → `verifyResponse` → tamper→`BadSignature` → `fetchAttestation` → `TrustedVerifier`.                                                                                                                             |
+| 04  | `04-proxy.ts`                 | Local verifying **proxy** (`@w3tech.io/vrpc-proxy`) spawned as a child process — a plain `fetch` client with zero SDK imports gets fail-closed-verified responses.                                                                                                    |
+| 05  | `05-confidential.ts`          | **Ankr Confidential RPC mode** with ethers (`{ confidential: true }`) and viem (`vrpcHttp(url, { confidential: true })`): attest and pin the node, then the same calls encrypted to it. See the [core README](../packages/core/README.md#ankr-confidential-rpc-mode). |
 
 ## Run
 

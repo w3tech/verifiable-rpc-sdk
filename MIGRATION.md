@@ -13,7 +13,7 @@ Before you rely on the signature, read the README's
 [What is verified / What is NOT verified](./README.md#what-is-verified--and-what-is-not)
 section — the trust boundary is **signed + untampered + fresh + correctly bound**,
 with the TDX quote checked by the hardware verifier (Phala's cloud service by
-default); it is NOT yet full *local* TDX attestation.
+default); it is NOT yet full _local_ TDX attestation.
 
 ---
 
@@ -141,7 +141,7 @@ unverified fallback. Setting the chain id explicitly (ethers: positional
 because it:
 
 - pins to **your expected chain** — catching a wrong-node / wrong-URL misconfig
-  where you would otherwise verify *genuine* data from the *wrong* chain
+  where you would otherwise verify _genuine_ data from the _wrong_ chain
   (auto-derive trusts the node's self-reported chain), and
 - skips the bootstrap round-trip.
 
@@ -246,8 +246,9 @@ import { VerificationError } from "@w3tech.io/vrpc-viem"; // re-exported from th
 try {
   const balance = await client.getBalance({ address: addr });
 } catch (err) {
-  const verifyErr = (err as { walk?: (fn: (e: unknown) => boolean) => unknown })
-    .walk?.((e) => e instanceof VerificationError);
+  const verifyErr = (err as { walk?: (fn: (e: unknown) => boolean) => unknown }).walk?.(
+    (e) => e instanceof VerificationError,
+  );
   if (verifyErr instanceof VerificationError) {
     // verifyErr.kind === "BadSignature" | "StaleTimestamp" | …
   } else {
@@ -269,12 +270,12 @@ nodes older than 0.6.0; for those, stay on 0.4.x. The ethers, viem and proxy API
 
 ### Version gate
 
-| | 0.4 | 0.5 |
-| --- | --- | --- |
-| Sidecar | 0.5.0 or later (Ankr Confidential RPC: 0.5.2) | 0.6.0 or later |
-| Response signature | Ed25519 in `vRPC-Signature`, key in `vRPC-Pubkey` | ML-DSA-87 (FIPS 204) in `vRPC-Signature-MLDSA`, key named by its SHA-256 in `vRPC-Pubkey-MLDSA`; the Ed25519 headers are ignored |
-| Attestation | `/attestation?nonce=<hex>`, binds the Ed25519 key | `/attestation?nonce=<hex>&v=2`, binds the ML-DSA-87 and X-Wing keys |
-| Ankr Confidential RPC | HPKE DHKEM(X25519), `key_id` 0 | HPKE X-Wing (KEM `0x647a`), `key_id` 1 |
+|                       | 0.4                                               | 0.5                                                                                                                              |
+| --------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Sidecar               | 0.5.0 or later (Ankr Confidential RPC: 0.5.2)     | 0.6.0 or later                                                                                                                   |
+| Response signature    | Ed25519 in `vRPC-Signature`, key in `vRPC-Pubkey` | ML-DSA-87 (FIPS 204) in `vRPC-Signature-MLDSA`, key named by its SHA-256 in `vRPC-Pubkey-MLDSA`; the Ed25519 headers are ignored |
+| Attestation           | `/attestation?nonce=<hex>`, binds the Ed25519 key | `/attestation?nonce=<hex>&v=2`, binds the ML-DSA-87 and X-Wing keys                                                              |
+| Ankr Confidential RPC | HPKE DHKEM(X25519), `key_id` 0                    | HPKE X-Wing (KEM `0x647a`), `key_id` 1                                                                                           |
 
 Against a node or gateway that does not serve the 0.6.0 contract, every call fails closed:
 
@@ -288,18 +289,18 @@ Against a node or gateway that does not serve the 0.6.0 contract, every call fai
 The error changes apply to the same classes re-exported by
 `@w3tech.io/vrpc-core/errors`, `@w3tech.io/vrpc-ethers` and `@w3tech.io/vrpc-viem`.
 
-| 0.4 | 0.5 | What to do |
-| --- | --- | --- |
+| 0.4                                                                                           | 0.5                                                                                                                                                | What to do                                                             |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `verifyResponse(req, res, headers, { chainId })` checks Ed25519 with the key in `vRPC-Pubkey` | `verifyResponse(req, res, headers, { chainId, pubkey })` checks ML-DSA-87 with `pubkey`, the 2592-byte key of a version 2 attestation you verified | Pass the attested key, or use `TrustedVerifier`, which attests for you |
-| `VerifiedPair.verification.signatureHex`, `.pubkeyHex` | `.pubkeyHash`: `vRPC-Pubkey-MLDSA`, `0x` + SHA-256 of the ML-DSA-87 key | Read `pubkeyHash` |
-| `BadSignature.signatureHex`, `.pubkeyHex` | `.pubkeyHash`, `.expectedPubkeyHash` | Read the new fields |
-| `ConfidentialSignerMismatch.expectedPubkey`, `.actualPubkey` | `.expectedPubkeyHash`, `.actualPubkeyHash` | Read the new fields |
-| `ConfidentialInfo.pubkey`: the Ed25519 key | `ConfidentialInfo.pubkeyHash`: `0x` + SHA-256 of the ML-DSA-87 key | Read `pubkeyHash` |
-| `Attestation.pubkey`: the Ed25519 key | `Attestation.pubkey`: the ML-DSA-87 key; new `encryptionPubkey` (X-Wing) and `reportDataVersion: 2` | Read the new fields |
-| `fetchAttestation` sends `?nonce=<hex>` | Sends `?nonce=<hex>&v=2` and rejects a version 1 answer with `AttestationFailed` | Nothing |
-| `AttestationFailedReason` | Adds `"report-data-version"` | Handle it where you match on `reason` |
-| `isSignedVrpcResponse` is true for `vRPC-Signature` | True for `vRPC-Signature-MLDSA` or `vRPC-Signature` | Nothing |
-| Depends on `@noble/ed25519` | No longer; the bundled code adds `@hpke/hybridkem-x-wing` and `mlkem` and drops `@hpke/dhkem-x25519` | Nothing; see [docs/dependencies.md](./docs/dependencies.md) |
+| `VerifiedPair.verification.signatureHex`, `.pubkeyHex`                                        | `.pubkeyHash`: `vRPC-Pubkey-MLDSA`, `0x` + SHA-256 of the ML-DSA-87 key                                                                            | Read `pubkeyHash`                                                      |
+| `BadSignature.signatureHex`, `.pubkeyHex`                                                     | `.pubkeyHash`, `.expectedPubkeyHash`                                                                                                               | Read the new fields                                                    |
+| `ConfidentialSignerMismatch.expectedPubkey`, `.actualPubkey`                                  | `.expectedPubkeyHash`, `.actualPubkeyHash`                                                                                                         | Read the new fields                                                    |
+| `ConfidentialInfo.pubkey`: the Ed25519 key                                                    | `ConfidentialInfo.pubkeyHash`: `0x` + SHA-256 of the ML-DSA-87 key                                                                                 | Read `pubkeyHash`                                                      |
+| `Attestation.pubkey`: the Ed25519 key                                                         | `Attestation.pubkey`: the ML-DSA-87 key; new `encryptionPubkey` (X-Wing) and `reportDataVersion: 2`                                                | Read the new fields                                                    |
+| `fetchAttestation` sends `?nonce=<hex>`                                                       | Sends `?nonce=<hex>&v=2` and rejects a version 1 answer with `AttestationFailed`                                                                   | Nothing                                                                |
+| `AttestationFailedReason`                                                                     | Adds `"report-data-version"`                                                                                                                       | Handle it where you match on `reason`                                  |
+| `isSignedVrpcResponse` is true for `vRPC-Signature`                                           | True for `vRPC-Signature-MLDSA` or `vRPC-Signature`                                                                                                | Nothing                                                                |
+| Depends on `@noble/ed25519`                                                                   | No longer; the bundled code adds `@hpke/hybridkem-x-wing` and `mlkem` and drops `@hpke/dhkem-x25519`                                               | Nothing; see [docs/dependencies.md](./docs/dependencies.md)            |
 
 ### Behaviour changes
 
@@ -333,39 +334,39 @@ was not part of 0.3.2; it is listed under [New in 0.4](#new-in-04).
 The error changes apply to the same classes re-exported by
 `@w3tech.io/vrpc-core/errors`, `@w3tech.io/vrpc-ethers` and `@w3tech.io/vrpc-viem`.
 
-| 0.3.2 | 0.4 | What to do |
-| --- | --- | --- |
-| `MalformedAttestationResponse` | `AttestationFailed` with `reason: "malformed"` (field path in `detail`) | Catch `AttestationFailed` |
-| `AttestationCorrelationError` | `AttestationFailed` with `reason: "pubkey-mismatch"` | Catch `AttestationFailed` |
-| `AttestationNodeNotFoundError` | `AttestationUnavailable` with `reason: "status"`, `status: 404` | Catch `AttestationUnavailable` |
-| `new AttestationFailed(chkId, detail, { cause })`, `kind: "Attestation"`, `chkId: string` | `new AttestationFailed(reason, detail, { chkId, cause })`, `kind: "AttestationFailed"`, `reason: AttestationFailedReason`, `chkId` set only for `reason: "check"` | Match on `err.reason` |
-| `VerificationErrorKind` has `"MalformedAttestationResponse"`, `"AttestationNodeNotFound"`, `"AttestationCorrelation"`, `"Attestation"` | One literal `"AttestationFailed"` | Update `switch (err.kind)` |
-| `VerificationError extends Error` | `VerificationError extends VrpcError`, with `executed: "no" \| "unknown"` | Nothing; `instanceof VerificationError` still works |
-| `verifyAttestationCorrelation` | Removed; `TrustedVerifier` checks the correlation | Use `TrustedVerifier` |
-| `TrustedVerifierOptions.nonceSource`, `TrustedVerifierOptions.verifyAttestation` | Removed | Drop them; customise the attestation check with `hardwareVerifier` |
-| `DEFAULT_PUBKEY_CACHE_MAX` | Removed; the `pubkeyCacheMax` default is still 1024 | Use the literal |
-| `safeLogger`, `truncateHex` | Removed | Nothing; core still wraps an injected `Logger` so it cannot throw |
-| `defaultLogger` | Removed | Omit `logger`; the SDK stays silent without one |
-| `byteLen`, `pickVrpcHeaders` | Removed | Delete the references |
-| `VrpcUrls` is `{ rpcUrl, attestationUrl }` | Also has `confidentialUrl` | Build it with `deriveVrpcUrls(url)` |
+| 0.3.2                                                                                                                                  | 0.4                                                                                                                                                               | What to do                                                         |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `MalformedAttestationResponse`                                                                                                         | `AttestationFailed` with `reason: "malformed"` (field path in `detail`)                                                                                           | Catch `AttestationFailed`                                          |
+| `AttestationCorrelationError`                                                                                                          | `AttestationFailed` with `reason: "pubkey-mismatch"`                                                                                                              | Catch `AttestationFailed`                                          |
+| `AttestationNodeNotFoundError`                                                                                                         | `AttestationUnavailable` with `reason: "status"`, `status: 404`                                                                                                   | Catch `AttestationUnavailable`                                     |
+| `new AttestationFailed(chkId, detail, { cause })`, `kind: "Attestation"`, `chkId: string`                                              | `new AttestationFailed(reason, detail, { chkId, cause })`, `kind: "AttestationFailed"`, `reason: AttestationFailedReason`, `chkId` set only for `reason: "check"` | Match on `err.reason`                                              |
+| `VerificationErrorKind` has `"MalformedAttestationResponse"`, `"AttestationNodeNotFound"`, `"AttestationCorrelation"`, `"Attestation"` | One literal `"AttestationFailed"`                                                                                                                                 | Update `switch (err.kind)`                                         |
+| `VerificationError extends Error`                                                                                                      | `VerificationError extends VrpcError`, with `executed: "no" \| "unknown"`                                                                                         | Nothing; `instanceof VerificationError` still works                |
+| `verifyAttestationCorrelation`                                                                                                         | Removed; `TrustedVerifier` checks the correlation                                                                                                                 | Use `TrustedVerifier`                                              |
+| `TrustedVerifierOptions.nonceSource`, `TrustedVerifierOptions.verifyAttestation`                                                       | Removed                                                                                                                                                           | Drop them; customise the attestation check with `hardwareVerifier` |
+| `DEFAULT_PUBKEY_CACHE_MAX`                                                                                                             | Removed; the `pubkeyCacheMax` default is still 1024                                                                                                               | Use the literal                                                    |
+| `safeLogger`, `truncateHex`                                                                                                            | Removed                                                                                                                                                           | Nothing; core still wraps an injected `Logger` so it cannot throw  |
+| `defaultLogger`                                                                                                                        | Removed                                                                                                                                                           | Omit `logger`; the SDK stays silent without one                    |
+| `byteLen`, `pickVrpcHeaders`                                                                                                           | Removed                                                                                                                                                           | Delete the references                                              |
+| `VrpcUrls` is `{ rpcUrl, attestationUrl }`                                                                                             | Also has `confidentialUrl`                                                                                                                                        | Build it with `deriveVrpcUrls(url)`                                |
 
 ### @w3tech.io/dstack-verify
 
-| 0.3.2 | 0.4 | What to do |
-| --- | --- | --- |
-| `VerifyPolicy` has `allowlist`, `tcb`, `pccsUrl`, `allowInsecureMock`, optional `hardwareVerifier` | `{ binding, hardwareVerifier, logger? }`; `hardwareVerifier` is required | `{ binding, hardwareVerifier: createCloudVerifier() }` |
+| 0.3.2                                                                                                           | 0.4                                                                                                                           | What to do                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VerifyPolicy` has `allowlist`, `tcb`, `pccsUrl`, `allowInsecureMock`, optional `hardwareVerifier`              | `{ binding, hardwareVerifier, logger? }`; `hardwareVerifier` is required                                                      | `{ binding, hardwareVerifier: createCloudVerifier() }`                                                                                         |
 | `AttestationBundle` is `{ quote: QuoteEnvelope, tcbInfo, pubkey, nonce, signature_chain, appId?, instanceId? }` | `{ quote, reportData, composeHash, appCompose }`, all strings, `""` means absent; pubkey and nonce come from `policy.binding` | In a custom `HardwareVerifier`, read `bundle.quote` and `bundle.composeHash` instead of `bundle.quote.quote` and `bundle.tcbInfo.compose_hash` |
-| `EventLogEntry`, `QuoteEnvelope`, `TcbInfo`, `PinnedAllowlist`, `TcbPolicy`, `KeyProvider`, `EMPTY_ALLOWLIST` | Removed | Delete the references |
-| `AttestationErrorKind` | Removed; `AttestationError.kind` is still `"Attestation"` | Use `AttestationError["kind"]` |
-| `CHK`, `ChkEntry`, `ChkDisposition`, `ChkId` `"CHK-MOCK"` | Removed; `ChkId` keeps `CHK-A1..G3`, each documented with its meaning | Delete the references |
+| `EventLogEntry`, `QuoteEnvelope`, `TcbInfo`, `PinnedAllowlist`, `TcbPolicy`, `KeyProvider`, `EMPTY_ALLOWLIST`   | Removed                                                                                                                       | Delete the references                                                                                                                          |
+| `AttestationErrorKind`                                                                                          | Removed; `AttestationError.kind` is still `"Attestation"`                                                                     | Use `AttestationError["kind"]`                                                                                                                 |
+| `CHK`, `ChkEntry`, `ChkDisposition`, `ChkId` `"CHK-MOCK"`                                                       | Removed; `ChkId` keeps `CHK-A1..G3`, each documented with its meaning                                                         | Delete the references                                                                                                                          |
 
 ### @w3tech.io/vrpc-proxy
 
-| 0.3.2 | 0.4 | What to do |
-| --- | --- | --- |
-| `createProxyServer(config, overrides?)`, type `ProxyTestOverrides` | `createProxyServer(config)` | Drop the second argument |
-| `errorResponseBody`, `InternalProxyError` | Removed | Delete the references |
-| `new UpstreamBodyTooLargeError(maxBodyBytes)` with `maxBodyBytes` | `new UpstreamBodyTooLargeError()`, no `maxBodyBytes` | Read the limit from your `ProxyConfig.maxBodyBytes` |
+| 0.3.2                                                              | 0.4                                                  | What to do                                          |
+| ------------------------------------------------------------------ | ---------------------------------------------------- | --------------------------------------------------- |
+| `createProxyServer(config, overrides?)`, type `ProxyTestOverrides` | `createProxyServer(config)`                          | Drop the second argument                            |
+| `errorResponseBody`, `InternalProxyError`                          | Removed                                              | Delete the references                               |
+| `new UpstreamBodyTooLargeError(maxBodyBytes)` with `maxBodyBytes`  | `new UpstreamBodyTooLargeError()`, no `maxBodyBytes` | Read the limit from your `ProxyConfig.maxBodyBytes` |
 
 ### Behaviour changes
 
