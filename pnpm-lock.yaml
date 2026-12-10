@@ -7,7 +7,7 @@ settings:
 overrides:
   '@hpke/common': 1.13.0
   mlkem: 2.7.2
-  quicvarint: 0.2.1
+  quicvarint: 0.2.2
 
 importers:
 
@@ -2126,8 +2126,8 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  quicvarint@0.2.1:
-    resolution: {integrity: sha512-h45spZya+YkPl9qyrMnV4hjd3HvrlUTqxBwqdWN/Nr+MwXjb91B7tHHd1lFy/upSm4KiApLRSc6HnsmZNjdR+w==}
+  quicvarint@0.2.2:
+    resolution: {integrity: sha512-hOWtlMbvB4rgnboUw7H5RU9V18xq8YcB0d77LL+HRTAqvnkx6AbAS9gZ8QHMUbmGD2kEeqTMbShVjW13GuTYkg==}
 
   readdirp@5.1.1:
     resolution: {integrity: sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==}
@@ -3564,7 +3564,7 @@ snapshots:
 
   bhttp-ts@0.7.2:
     dependencies:
-      quicvarint: 0.2.1
+      quicvarint: 0.2.2
 
   brace-expansion@5.1.2:
     dependencies:
@@ -4133,7 +4133,7 @@ snapshots:
       picocolors: 1.1.1
       sade: 1.8.1
 
-  quicvarint@0.2.1: {}
+  quicvarint@0.2.2: {}
 
   readdirp@5.1.1: {}
 

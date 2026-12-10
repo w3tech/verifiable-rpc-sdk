@@ -13,16 +13,16 @@ import coreManifest from "../package.json";
 import tsupConfig from "../tsup.config";
 
 const BUNDLED_PINS: Record<string, string> = {
-  "@hpke/core": "1.9.0",
+  "@hpke/core": "1.10.1",
   "@hpke/hybridkem-x-wing": "0.7.1",
   "@noble/post-quantum": "0.7.1",
-  "bhttp-ts": "0.6.1",
+  "bhttp-ts": "0.7.2",
 };
 const TRANSITIVE_PINS: Record<string, { version: string; parents: string[] }> = {
   "@hpke/common": { version: "1.13.0", parents: ["@hpke/core", "@hpke/hybridkem-x-wing"] },
   mlkem: { version: "2.7.2", parents: ["@hpke/hybridkem-x-wing"] },
   "@noble/curves": { version: "2.4.0", parents: ["@noble/post-quantum"] },
-  quicvarint: { version: "0.2.1", parents: ["bhttp-ts"] },
+  quicvarint: { version: "0.2.2", parents: ["bhttp-ts"] },
 };
 const NOBLE_HASHES = "2.4.0";
 const BUNDLED_PACKAGES = [
@@ -172,7 +172,7 @@ describe("exact pins", () => {
     expect(root.devDependencies?.["@vitest/browser-playwright"]).toBe("4.1.10");
     expect(root.devDependencies?.["@vitest/browser-playwright"]).toBe(vitest.version);
     expect(root.devDependencies?.["@vitest/coverage-v8"]).toBe(vitest.version);
-    expect(root.devDependencies?.playwright).toBe("1.64.1");
+    expect(root.devDependencies?.playwright).toBe("1.65.2");
   });
 });
 

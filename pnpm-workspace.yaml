@@ -6,4 +6,4 @@ allowBuilds:
 overrides:
   "@hpke/common": 1.13.0
   mlkem: 2.7.2
-  quicvarint: 0.2.1
+  quicvarint: 0.2.2
