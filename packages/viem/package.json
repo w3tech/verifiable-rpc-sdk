@@ -64,7 +64,7 @@
     "viem": "^2.58.8"
   },
   "devDependencies": {
-    "@types/node": "^22.16.0",
+    "@types/node": "^25.9.12",
     "@w3tech.io/vrpc-test-support": "workspace:*",
     "viem": "^2.58.8"
   }

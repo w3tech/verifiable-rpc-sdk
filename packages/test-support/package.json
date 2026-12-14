@@ -23,7 +23,7 @@
     "bhttp-ts": "0.7.2"
   },
   "devDependencies": {
-    "@types/node": "^22.16.0",
+    "@types/node": "^25.9.12",
     "vitest": "^4.1.10"
   }
 }
