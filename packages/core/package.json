@@ -88,7 +88,7 @@
   },
   "dependencies": {
     "@w3tech.io/dstack-verify": "workspace:*",
-    "@noble/hashes": "2.4.0",
+    "@noble/hashes": "2.5.0",
     "lru-cache": "^11.5.4"
   },
   "devDependencies": {
