@@ -9,7 +9,7 @@
     "@w3tech.io/vrpc-core": "workspace:*",
     "@w3tech.io/vrpc-ethers": "workspace:*",
     "@w3tech.io/vrpc-viem": "workspace:*",
-    "ethers": "^6.16.0",
-    "viem": "^2.58.8"
+    "ethers": "^6.18.0",
+    "viem": "^2.58.14"
   }
 }

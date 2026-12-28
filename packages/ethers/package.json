@@ -61,11 +61,11 @@
     "@w3tech.io/vrpc-core": "workspace:*"
   },
   "peerDependencies": {
-    "ethers": "^6.16.0"
+    "ethers": "^6.18.0"
   },
   "devDependencies": {
     "@types/node": "^22.16.0",
     "@w3tech.io/vrpc-test-support": "workspace:*",
-    "ethers": "^6.16.0"
+    "ethers": "^6.18.0"
   }
 }
